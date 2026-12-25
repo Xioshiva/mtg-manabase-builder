@@ -9,21 +9,33 @@ export const FORMATS = {
     landFormula: (avg, cheap) => 19.59 + 1.9 * avg - 0.28 * cheap,
   },
   pioneer: {
-    id: 'pioneer', name: 'Pioneer', status: 'preview',
+    id: 'pioneer', name: 'Pioneer', status: 'ready',
     deckSize: 60, maxCopies: 4, handSize: 7, freeMulligan: false, multiplayer: false,
     legalityKey: 'pioneer',
     landFormula: (avg, cheap) => 19.59 + 1.9 * avg - 0.28 * cheap,
   },
   modern: {
-    id: 'modern', name: 'Modern', status: 'preview',
+    id: 'modern', name: 'Modern', status: 'ready',
     deckSize: 60, maxCopies: 4, handSize: 7, freeMulligan: false, multiplayer: false,
     legalityKey: 'modern',
     landFormula: (avg, cheap) => 19.59 + 1.9 * avg - 0.28 * cheap,
   },
+  // Duel Commander (once called French Commander): 1v1, 20 life, its own banned list and
+  // the usual mulligan. The commander starts in the command zone (librarySize leaves it out),
+  // and with partners only the first one cast may come from the command zone.
+  duel: {
+    id: 'duel', name: 'Duel Commander', status: 'ready',
+    deckSize: 100, librarySize: 99, maxCopies: 1, handSize: 7, freeMulligan: false, multiplayer: false,
+    commander: true, oneCommanderCast: true, keepCountsRocks: true,
+    legalityKey: 'duel',
+    landFormula: (avg, cheap) => 31.42 + 3.13 * avg - 0.28 * cheap,
+  },
   commander: {
-    id: 'commander', name: 'Commander', status: 'preview',
-    deckSize: 100, maxCopies: 1, handSize: 7, freeMulligan: true, multiplayer: true,
+    id: 'commander', name: 'Commander', status: 'ready',
+    deckSize: 100, librarySize: 99, maxCopies: 1, handSize: 7, freeMulligan: true, multiplayer: true,
+    commander: true, keepCountsRocks: true,
     keepRanges: { 7: [3, 5], 6: [2, 4], 5: [2, 4] },
+    comboKeepRanges: { 7: [2, 5], 6: [2, 4], 5: [1, 4] }, // a combo hand is judged by what it does
     legalityKey: 'commander',
     landFormula: (avg, cheap) => 31.42 + 3.13 * avg - 0.28 * cheap,
   },

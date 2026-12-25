@@ -9,7 +9,7 @@
 <body>
   <header>
     <h1>Manabase Builder</h1>
-    <p class="sub">Paste a decklist. It suggests a land count and color split, then plays thousands of goldfish games (mulligans, land drops, cantrips and card draw) to check it.</p>
+    <p class="sub">Paste a decklist. It suggests a land count and color split, then plays thousands of goldfish games (mulligans, land drops, cantrips and card draw) to check it. Name a combo to see how fast the deck finds it.</p>
   </header>
   <main>
     <section class="panel input">
@@ -20,8 +20,65 @@
           <button id="importLink" class="secondary">Import</button>
         </div>
       </div>
-      <label for="deck">Decklist <span class="hint">Arena or MTGO export, one card per line</span></label>
-      <textarea id="deck" spellcheck="false" placeholder="Deck&#10;4 Opt&#10;4 Lightning Strike&#10;...&#10;8 Island&#10;8 Mountain"></textarea>
+      <div class="saved">
+        <label for="savedDecks">Saved decks <span class="hint">kept in this browser</span></label>
+        <div class="row">
+          <select id="savedDecks"></select>
+          <button id="deleteDeck" class="secondary" disabled>Delete</button>
+          <input id="deckName" type="text" placeholder="Deck name" aria-label="Deck name">
+          <button id="saveDeck" class="secondary">Save</button>
+          <button id="downloadDeck" class="secondary">Download .txt</button>
+        </div>
+      </div>
+      <div id="deckEditor">
+        <div class="tabs" role="tablist" aria-label="How to show the deck">
+          <button id="viewCards" role="tab" aria-selected="true">Cards</button>
+          <button id="viewText" role="tab" aria-selected="false">Text</button>
+        </div>
+        <div id="cardsView">
+          <div class="row addcard">
+            <input id="addCard" type="text" list="addCardList" placeholder="Add a card by name" aria-label="Add a card by name" autocomplete="off">
+            <datalist id="addCardList"></datalist>
+            <button id="addCardBtn" class="secondary">Add</button>
+          </div>
+          <p class="hint tip">Use + and − to change counts. 🔓 on a land locks it, so the search never swaps it.</p>
+          <div id="editor"></div>
+        </div>
+        <div id="textView" hidden>
+          <label for="deck">Decklist <span class="hint">Arena or MTGO export, one card per line</span></label>
+          <textarea id="deck" spellcheck="false" placeholder="Deck&#10;4 Opt&#10;4 Lightning Strike&#10;...&#10;8 Island&#10;8 Mountain"></textarea>
+        </div>
+      </div>
+      <details id="comboBox" class="combo">
+        <summary>Combo <span class="hint">see how often the deck completes it by each turn, with its cantrips and tutors</span></summary>
+        <div class="row">
+          <select id="comboCard" aria-label="Card from your deck"></select>
+          <button type="button" class="secondary" data-combo="and">Add piece</button>
+          <button type="button" class="secondary" data-combo="or">Or this card</button>
+          <button type="button" class="secondary" data-combo="new">Another combo</button>
+        </div>
+        <textarea id="combo" rows="3" spellcheck="false" aria-label="Combos, one per line" placeholder="Thassa's Oracle + Demonic Consultation / Tainted Pact"></textarea>
+        <div id="comboRead" class="hint combo-read" aria-live="polite"></div>
+        <details class="hint combo-help"><summary>More options for a piece</summary>
+          <ul>
+            <li><code>hand: Emrakul</code> only has to be in your hand, not cast (Show and Tell).</li>
+            <li><code>early: Deceiver Exarch</code> must have been in play since an earlier turn (creatures that have to tap).</li>
+            <li><code>now: Walking Ballista</code> must be cast on the winning turn.</li>
+            <li><code>{3}{G}</code> as a piece is extra mana you need on the winning turn.</li>
+          </ul>
+        </details>
+        <div class="controls">
+          <label>Turns to look at
+            <select id="comboTurns"><option>6</option><option selected>8</option><option>10</option><option>12</option></select>
+          </label>
+          <label>Search for lands that
+            <select id="comboGoal">
+              <option value="combo">complete the combo soonest</option>
+              <option value="curve">cast every spell on curve</option>
+            </select>
+          </label>
+        </div>
+      </details>
       <div class="controls">
         <label>Format
           <select id="format"></select>
