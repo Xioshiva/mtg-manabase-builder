@@ -25,7 +25,7 @@ On Windows you can also double-click `Start Manabase Builder.cmd`. It starts the
 
 Your browser fetches card data from Scryfall and caches it locally.
 
-The strip at the top of both pages is your manabase drawn with its own art: each land is as wide as its share of your lands, and it changes as you do. The pages follow your system's light or dark setting. Their fonts (Grenze and Alegreya Sans, both under the SIL Open Font License) are in `public/fonts`, so nothing but card data and images comes from the network.
+The strip at the top of both pages is your manabase drawn with its own art: each land is as wide as its share of your lands, and it changes as you do. The pages follow your system's light or dark setting. Their fonts (Grenze and Alegreya Sans, both under the SIL Open Font License) are in `public/fonts`, so nothing but card data, card images and the mana symbols (all from Scryfall) comes from the network.
 
 ### Open it at http://manabuilder
 
