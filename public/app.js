@@ -524,7 +524,15 @@ bindEditor($('editor'), {
 $('viewCards').addEventListener('click', () => showView('cards'));
 $('viewText').addEventListener('click', () => showView('text'));
 
+// Pasting over the whole list is a new deck: it shouldn't keep the old one's name, combo or locks.
+$('deck').addEventListener('paste', (e) => {
+  const box = e.target;
+  if (box.selectionStart > 0 || box.selectionEnd < box.value.length) return;
+  state.locks.clear();
+  startNewDeck('');
+});
 $('deck').addEventListener('input', () => {
+  importStatus('');
   clearTimeout(typing);
   typing = setTimeout(() => { typing = null; setDeckText($('deck').value); }, 500);
 });
