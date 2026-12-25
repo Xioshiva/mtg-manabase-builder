@@ -40,59 +40,90 @@ export function pickCandidates(cards, deckColors, max = 10) {
   return scored.slice(0, max).map((s) => s.i);
 }
 
+// How much better `b` is than `a`, and the standard error of that difference. Both played the
+// same games, so the batch-by-batch differences are far steadier than either score.
+export function pairedGain(a, b) {
+  const gain = score(b) - score(a);
+  const n = Math.min(a.batchScores?.length ?? 0, b.batchScores?.length ?? 0);
+  if (n < 5) return { gain, se: 0 };
+  const d = Array.from({ length: n }, (_, k) => b.batchScores[k] - a.batchScores[k]);
+  const m = d.reduce((x, y) => x + y, 0) / n;
+  return { gain, se: Math.sqrt(d.reduce((x, y) => x + (y - m) ** 2, 0) / (n - 1) / n) };
+}
+
 export async function optimizeLands(model, opts = {}) {
   const {
-    games = 4000, quickGames = 400, seed = 777, maxIter = 30, maxCopies = 4,
-    minGain = 0.003, // about two standard errors of a paired comparison at 4000 games
-    deckColors = [], onProgress = () => {}, play = 'both', turns = 7, sim = inlineSimulator,
+    games = 4000, quickGames = 400, seed = 777, maxIter = 40, maxCopies = 4, confirm = 5, pairFrom = 12,
+    minGain = 0.0005, // smaller gains aren't worth changing a card for
+    deckColors = [], onProgress = () => {}, sim = inlineSimulator, simOpts = {},
   } = opts;
   const cards = cloneCards(model.cards);
-  const flex = new Set();
-  cards.forEach((d, i) => { if (d.land && !d.locked && (d.land.isBasic || d.count > 0)) flex.add(i); });
-  for (const i of pickCandidates(cards, deckColors, opts.maxCandidates ?? 10)) if (!cards[i].locked) flex.add(i);
-  const flexList = [...flex];
+  const base = { ...model, cards }; // counts vary, the card list and its slots stay
+  let counts = cards.map((d) => d.count);
+  // Search the most promising lands first. When no swap among them helps any more, widen the
+  // pool, so a land the rough ranking undervalues still gets its chance.
+  const pools = [].concat(opts.maxCandidates ?? [10, 30]).map((max) => {
+    const flex = new Set();
+    cards.forEach((d, i) => { if (d.land && !d.locked && (d.land.isBasic || d.count > 0)) flex.add(i); });
+    for (const i of pickCandidates(cards, deckColors, max)) if (!cards[i].locked) flex.add(i);
+    return [...flex];
+  });
+  let pool = 0;
   const cap = (i) => (cards[i].land.isBasic ? Infinity : maxCopies);
-  // Moves are screened on one set of shuffles and confirmed on another, so a move
+  // A step is one swap [from, to], or two made together.
+  const apply = (step) => { const c = counts.slice(); for (const [from, to] of step) { c[from]--; c[to]++; } return c; };
+  const allowed = (step) => { const c = apply(step); return step.every(([from, to]) => c[from] >= 0 && c[to] <= cap(to)); };
+  // Steps are screened on one set of shuffles and confirmed on another, so a step
   // that only looked good by luck in the screen doesn't get accepted.
-  const evalMoves = async (moves, n, sd) => {
-    const variants = moves.map(([from, to]) => {
-      const counts = cards.map((d) => d.count);
-      if (from >= 0) { counts[from]--; counts[to]++; }
-      return counts;
-    });
-    return (await sim.simulateMany({ ...model, cards }, variants, { games: n, seed: sd, play, turns })).map(score);
+  const run = (variants, n, sd) => sim.simulateMany(base, variants, { ...simOpts, games: n, seed: sd });
+  const screen = async (steps) => {
+    const s = (await run(steps.map(apply), quickGames, seed)).map(score);
+    return steps.map((step, k) => ({ step, s: s[k] })).sort((a, b) => b.s - a.s).map((x) => x.step);
   };
-  const confirmSeed = seed + 1;
+  const bestOf = async (steps) => {
+    let best = null;
+    (await run(steps.map(apply), games, seed + 1)).forEach((r, k) => {
+      const { gain, se } = pairedGain(current, r);
+      if (gain > Math.max(minGain, 2 * se) && (!best || gain > best.gain)) best = { gain, r, step: steps[k] };
+    });
+    return best;
+  };
 
-  let [current] = await evalMoves([[-1, -1]], games, confirmSeed);
-  const start = current;
-  const history = [];
+  let [current] = await run([counts], games, seed + 1);
+  const start = score(current);
   // Bounded by steps, not time, so a slow machine or fewer threads still finds the same lands.
   for (let iter = 0; iter < maxIter; iter++) {
-    const moves = [];
+    onProgress({ iter: iter + 1, maxIter, score: score(current) });
+    const flexList = pools[pool];
+    const swaps = [];
     for (const from of flexList) {
-      if (!cards[from].count) continue;
       for (const to of flexList) {
-        if (to === from || cards[to].count >= cap(to)) continue;
         const tl = cards[to].land;
-        if (tl.isBasic && !deckColors.some((c) => tl.mask === COLOR_BITS[c])) continue;
-        moves.push([from, to]);
+        if (to === from || (tl.isBasic && !deckColors.some((c) => tl.mask === COLOR_BITS[c]))) continue;
+        if (allowed([[from, to]])) swaps.push([[from, to]]);
       }
     }
-    const quickScores = await evalMoves(moves, quickGames, seed);
-    const quick = moves.map(([from, to], k) => ({ from, to, s: quickScores[k] }));
-    quick.sort((a, b) => b.s - a.s);
-    const top = quick.slice(0, 3);
-    const confirmed = await evalMoves(top.map((m) => [m.from, m.to]), games, confirmSeed);
-    let best = null;
-    top.forEach((m, k) => { if (!best || confirmed[k] > best.s) best = { ...m, s: confirmed[k] }; });
-    onProgress({ iter: iter + 1, maxIter, score: current });
-    if (!best || best.s <= current + minGain) break;
-    cards[best.from].count--; cards[best.to].count++;
-    history.push({ out: cards[best.from].name, in: cards[best.to].name, score: best.s });
-    current = best.s;
+    if (!swaps.length) break;
+    const ranked = await screen(swaps);
+    let best = await bestOf(ranked.slice(0, confirm));
+    if (!best) {
+      // No single swap helps. Two together still can: a second check land pays off only once
+      // there are more lands of its types.
+      // Pair up the best swap into each land, so the pairs aren't ten versions of one idea.
+      const near = [];
+      for (const [x] of ranked) if (near.length < pairFrom && !near.some((y) => y[1] === x[1])) near.push(x);
+      const pairs = near.flatMap((x, i) => near.slice(i).map((y) => [x, y])).filter(allowed);
+      if (pairs.length) best = await bestOf((await screen(pairs)).slice(0, confirm));
+    }
+    if (!best) {
+      if (pool + 1 < pools.length && pools[pool + 1].length > flexList.length) { pool++; continue; }
+      break;
+    }
+    counts = apply(best.step);
+    current = best.r;
   }
-  return { cards, startScore: start, finalScore: current, history };
+  cards.forEach((d, i) => { d.count = counts[i]; });
+  return { cards, startScore: start, finalScore: score(current) };
 }
 
 // Re-run the deck with a few more or fewer lands. Extra lands replace the most
@@ -135,7 +166,7 @@ export async function landCountSweep(model, deltas, opts = {}) {
   }
   const sim = opts.sim ?? inlineSimulator;
   const results = await sim.simulateMany({ ...model, cards: base }, tried.map((t) => t.counts), {
-    games: opts.games ?? 3000, seed: opts.seed ?? 99, play: opts.play ?? 'both', turns: opts.turns ?? 7, wantLands,
+    turns: 7, play: 'both', ...opts.simOpts, games: opts.games ?? 3000, seed: opts.seed ?? 99, wantLands,
   });
   return tried.map(({ delta, lands }, k) => {
     const r = results[k];

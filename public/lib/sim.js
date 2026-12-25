@@ -41,6 +41,26 @@ export function chunkSeed(seed, k) {
   return (h ^ (h >>> 16)) >>> 0;
 }
 
+// The library as a list of card indexes, one per card (commanders stay out: they start in
+// the command zone).
+export function deckSlots(cards) {
+  const slots = [];
+  cards.forEach((d, i) => { for (let k = Math.min(d.commander || 0, d.count); k < d.count; k++) slots.push(i); });
+  return slots;
+}
+
+// The same library with new card counts, changing as few slots as possible. Shuffles move
+// slots around, so two decks that share slots are dealt the same games except for the cards
+// that differ. That is what makes comparing two manabases precise.
+export function reslot(slots, cards, counts) {
+  const left = counts.map((n, i) => n - Math.min(cards[i].commander || 0, n));
+  const out = slots.map((i) => (left[i] > 0 ? (left[i]--, i) : -1));
+  const extra = [];
+  left.forEach((n, i) => { for (let k = 0; k < n; k++) extra.push(i); });
+  for (let k = 0; k < out.length && extra.length; k++) if (out[k] < 0) out[k] = extra.shift();
+  return [...out.filter((i) => i >= 0), ...extra];
+}
+
 export function simulate(model, opts = {}) {
   return finishSimulation(model, opts, [simulateChunks(model, opts, 0, chunkCount(opts.games ?? 4000))]);
 }
@@ -87,11 +107,10 @@ export function simulateChunks(model, opts, from, to) {
   const keepRanges = fmt.keepRanges ?? { 7: [2, 5], 6: [2, 4], 5: [1, 4] };
 
   // Commanders start in the command zone: never drawn, always there to cast.
-  const deckList = [], commandList = [];
-  defs.forEach((d, i) => {
-    const inCommand = Math.min(d.commander || 0, d.count);
-    for (let k = 0; k < d.count; k++) (k < inCommand ? commandList : deckList).push(i);
-  });
+  // model.slots (optional) gives the library's order before shuffling; see reslot().
+  const deckList = model.slots ?? deckSlots(defs);
+  const commandList = [];
+  defs.forEach((d, i) => { for (let k = 0; k < Math.min(d.commander || 0, d.count); k++) commandList.push(i); });
   const landish = defs.map((d) => !!(d.land || d.mdfcLand));
   // What a hand counts as lands when deciding to keep it: Commander decks also count cheap
   // rocks and dorks that keep making mana (Sol Ring, Arcane Signet, Llanowar Elves), not
@@ -875,14 +894,20 @@ export function simulateChunks(model, opts, from, to) {
   // Batch means: the headline averages mix spells from the same games, which are
   // correlated, so their margin of error comes from the spread across the chunks.
   const batches = [];
-  const snap = { inHand: new Float64Array(defs.length), onCurve: new Float64Array(defs.length), enough: new Float64Array(defs.length), given: new Float64Array(defs.length) };
+  const snap = { inHand: new Float64Array(defs.length), onCurve: new Float64Array(defs.length), enough: new Float64Array(defs.length), given: new Float64Array(defs.length), spent: 0, life: 0 };
+  let batchGames = 0;
   const closeBatch = () => {
     const d = (a, b) => tracked.map((i) => a[i] - b[i]);
-    batches.push(weighted(defs, tracked, d(st.inHand, snap.inHand), d(st.onCurve, snap.onCurve), d(st.enough, snap.enough), d(st.onCurveGivenEnough, snap.given)));
+    const b = weighted(defs, tracked, d(st.inHand, snap.inHand), d(st.onCurve, snap.onCurve), d(st.enough, snap.enough), d(st.onCurveGivenEnough, snap.given));
+    // The score() of this batch alone, for telling a real difference between two decks from noise.
+    b.score = b.castOnCurve + 0.004 * (st.spent[turns] - snap.spent) / batchGames - 0.003 * (st.life - snap.life) / batchGames;
+    batches.push(b);
+    snap.spent = st.spent[turns]; snap.life = st.life; batchGames = 0;
     snap.inHand.set(st.inHand); snap.onCurve.set(st.onCurve); snap.enough.set(st.enough); snap.given.set(st.onCurveGivenEnough);
   };
 
   function playGame(g) {
+    batchGames++;
     const onPlay = mode === 'both' ? g % 2 === 0 : mode === 'play';
     mulligan();
     command = commandList.slice();
@@ -978,9 +1003,11 @@ export function simulateChunks(model, opts, from, to) {
   }
 
   for (let k = from; k < to; k++) {
-    rng = makeRng(chunkSeed(seed, k));
+    const base = chunkSeed(seed, k);
     const end = Math.floor((k + 1) * games / nChunks);
-    for (let g = Math.floor(k * games / nChunks); g < end; g++) playGame(g);
+    // Every game has its own seed, so a game that shuffles once more (a fetch, a mulligan)
+    // doesn't change the games after it.
+    for (let g = Math.floor(k * games / nChunks); g < end; g++) { rng = makeRng(chunkSeed(base, g)); playGame(g); }
     if (nChunks > 1) closeBatch();
   }
   return { st, batches };
@@ -1069,6 +1096,7 @@ function summarize(st, defs, tracked, extra, curveTurn) {
   const mull = st.mulligans / g;
   return {
     games: g,
+    batchScores: st.batches.map((b) => b.score),
     turns: turnRows,
     spells,
     mulliganRate: mull,

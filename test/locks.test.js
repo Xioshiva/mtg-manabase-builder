@@ -18,7 +18,7 @@ const real = (name, count = 1) => normalizeCard(scry(name), count);
 
 const count = (r, name) => (r.suggested.lands.find((l) => l.name === name) || { count: 0 }).count;
 const lands = (r) => r.suggested.lands.reduce((a, l) => a + l.count, 0);
-const touched = (r, name) => r.suggested.history.some((h) => h.out === name || h.in === name);
+const touched = (r, name) => [...r.suggested.changes.out, ...r.suggested.changes.in].some((h) => h.name === name);
 const azorius = (lands) => ({
   cards: [...lands, spell('Two', '{W}{U}', 2, 20), spell('One', '{U}', 1, 16, { type: 'Instant' })],
   format: standard,
@@ -48,7 +48,7 @@ test('in analyze mode a locked tapped dual and a locked basic keep their counts 
   assert.equal(count(r, 'Meticulous Archive'), 4);
   assert.equal(count(r, 'Plains'), 2);
   assert.ok(!touched(r, 'Meticulous Archive') && !touched(r, 'Plains'));
-  assert.ok(r.suggested.history.length > 0);
+  assert.ok(r.suggested.changes.in.length > 0);
   assert.ok(count(r, 'Island') < 18 && count(r, 'Hallowed Fountain') > 0);
   assert.equal(lands(r), 24);
   assert.deepEqual(r.suggested.locked, ['Meticulous Archive', 'Plains']);
@@ -69,7 +69,7 @@ test('build mode keeps locked lands and fills the rest of the land count', async
   assert.equal(lands(r), 24);
   assert.ok(count(r, 'Island') > 0); // basics fill only the unlocked colors
   assert.deepEqual(r.suggested.locked, ['Riverglide Pathway // Lavaglide Pathway', 'Mountain']);
-  assert.ok(r.suggested.history.length > 0);
+  assert.ok(r.suggested.changes.in.length > 0);
 
   // Locked lands that already make the land count are used as they are.
   const full = await runAnalysis({ model, mode: 'build', games: 400, landCount: 20, candidateCards, lockedLands: ['Riverglide Pathway', 'Mountain', 'Island', 'Stormcarved Coast'] });

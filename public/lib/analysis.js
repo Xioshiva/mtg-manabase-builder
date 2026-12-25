@@ -4,7 +4,7 @@ import { COLOR_ORDER, COLOR_BITS, colorsToMask } from './mana.js';
 import { colorDemand } from './sim.js';
 import { inlineSimulator } from './pool.js';
 import { deckStats, recommendLandCount, sourcesNeeded, countSources, splitBasics, ensureBasics } from './recommend.js';
-import { optimizeLands, landCountSweep, pickCandidates } from './optimize.js';
+import { optimizeLands, landCountSweep, pickCandidates, pairedGain } from './optimize.js';
 import { cardKey } from './decklist.js';
 
 // The deck's commanders: its Commander section or, in a commander format, a sideboard of one
@@ -79,6 +79,12 @@ function landRows(cards) {
     .sort((a, b) => b.count - a.count);
 }
 
+// What changed between two sets of land counts: { out: [{ name, count }], in: [...] }.
+function landChanges(cards, before) {
+  const rows = (sign) => cards.map((d, i) => ({ name: d.name, count: sign * (d.count - before[i]) })).filter((x) => x.count > 0);
+  return { out: rows(-1), in: rows(1) };
+}
+
 // A decklist name means a card when it is the card's full name or, for a double-faced
 // card ("Front // Back"), its front face.
 const frontOf = (d) => d.frontName || d.name.split(' // ')[0];
@@ -104,7 +110,8 @@ export function lockedLandIndexes(cards, names) {
 // modes and the search never swaps them.
 // sim: where the simulations run (see pool.js); by default on this thread.
 export async function runAnalysis({ model, mode = 'analyze', candidateCards = [], games = 4000, play = 'both', optimize = true, keepUtility = true, lockedLands = [], landCount: landOverride, onProgress = () => {}, sim = inlineSimulator }) {
-  const simulateOne = async (cs) => (await sim.simulateMany({ cards: cs, format: model.format }, [null], { games, play }))[0];
+  const simOpts = { play };
+  const simulateOne = async (cs) => (await sim.simulateMany({ cards: cs, format: model.format }, [null], { ...simOpts, games: optimize ? Math.max(games, 4000) : games }))[0];
   const format = model.format;
   let cards = model.cards.map((d) => ({ ...d }));
   const colors = deckColors(cards);
@@ -129,7 +136,7 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
   let need = sourcesNeeded(format, landCount, cards);
 
   let current = null;
-  const userCards = cards.map((d) => ({ ...d }));
+  const userCards = cards.map((d) => ({ ...d })); // same card order as the suggestion, so both play the same games
   if (currentLands > 0) {
     onProgress({ stage: 'Simulating your manabase' });
     current = { lands: landRows(userCards), sources: countSources(userCards), sim: await simulateOne(userCards) };
@@ -138,32 +145,37 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
   // Locked lands keep their counts; only the deck's own lands can be locked.
   const locks = lockedLandIndexes(cards.slice(0, model.cards.length), lockedLands);
   for (const i of locks) cards[i].locked = true;
-  const fixed = locks.reduce((a, i) => a + cards[i].count, 0);
   // Basics are only added to colors that have an unlocked basic.
   const freeBasic = (c) => cards.find((d) => d.basicColor === c && !d.locked);
   const freeDemand = { ...demand };
   for (const c of COLOR_ORDER) if (!freeBasic(c)) freeDemand[c] = 0;
 
-  // Starting point for the search.
-  if (mode === 'build' || currentLands === 0) {
-    for (const d of cards) if (d.land && !d.locked) d.count = 0;
-    // Start with the best-looking duals (4 each), then fill the rest with basics.
-    // Locked nonbasics count toward the dual cap, and all locked lands toward the land count.
-    let nonbasic = locks.reduce((a, i) => a + (cards[i].land.isBasic ? 0 : cards[i].count), 0);
+  // Throws the unlocked lands away: the best-looking duals (up to a full set each), then basics.
+  // Locked nonbasics count toward the dual cap, and all locked lands toward the land count.
+  const fromScratch = (list) => {
+    const sum = (f) => list.reduce((n, d) => n + (d.land && d.locked && f(d) ? d.count : 0), 0);
+    const held = sum(() => true);
+    let nonbasic = sum((d) => !d.land.isBasic);
     let picked = 0;
+    for (const d of list) if (d.land && !d.locked) d.count = 0;
     if (colors.length > 1) {
       const cap = Math.floor(landCount * (colors.length === 2 ? 0.5 : 0.7));
-      for (const i of pickCandidates(cards, colors, 12 + locks.length)) {
-        if (cards[i].locked) continue;
-        const n = Math.min(format.maxCopies, cap - nonbasic, landCount - fixed - picked);
+      for (const i of pickCandidates(list, colors, 12 + list.filter((d) => d.locked).length)) {
+        if (list[i].locked) continue;
+        const n = Math.min(format.maxCopies, cap - nonbasic, landCount - held - picked);
         if (n <= 0) break;
-        cards[i].count = n;
+        list[i].count = n;
         nonbasic += n;
         picked += n;
       }
     }
-    const basics = splitBasics(cards, Math.max(0, landCount - fixed - picked), need.need, freeDemand);
-    for (const c of Object.keys(basics)) freeBasic(c).count += basics[c];
+    const basics = splitBasics(list, Math.max(0, landCount - held - picked), need.need, freeDemand);
+    for (const c of Object.keys(basics)) list.find((d) => d.basicColor === c && !d.locked).count += basics[c];
+  };
+
+  // Starting point for the search.
+  if (mode === 'build' || currentLands === 0) {
+    fromScratch(cards);
   } else if (landOverride && landOverride !== currentLands) {
     // Adjust land count with unlocked basics before searching.
     const delta = landOverride - currentLands;
@@ -217,17 +229,35 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
   let suggested = null;
   if (optimize) {
     onProgress({ stage: 'Searching for a better manabase' });
-    const result = await optimizeLands({ cards, format }, {
-      deckColors: colors, maxCopies: format.maxCopies, play, sim,
+    const base = { cards: userCards, format };
+    const search = (list) => optimizeLands({ cards: list, format }, {
+      deckColors: colors, maxCopies: format.maxCopies, sim, simOpts,
       onProgress: (p) => onProgress({ stage: 'Searching for a better manabase', ...p }),
     });
-    cards = result.cards;
+    // The search climbs from where it starts and can stop short of the best lands, so with
+    // your lands as one start, a from-scratch build is the other. The better result wins.
+    const starts = [cards];
+    if (mode !== 'build' && currentLands > 0) {
+      const scratch = cards.map((d) => ({ ...d }));
+      fromScratch(scratch);
+      const total = (list) => list.reduce((n, d) => n + (d.land ? d.count : 0), 0);
+      if (total(scratch) === landCount) starts.push(scratch);
+    }
+    const found = [];
+    for (const list of starts) found.push((await search(list)).cards.map((d) => d.count));
     onProgress({ stage: 'Checking the suggested manabase' });
-    suggested = { lands: landRows(cards), sources: countSources(cards), sim: await simulateOne(cards), history: result.history, kept, locked };
+    const checked = await sim.simulateMany(base, found, { ...simOpts, games: Math.max(games, 4000) });
+    let pick = 0;
+    if (checked.length > 1) {
+      const { gain, se } = pairedGain(checked[0], checked[1]);
+      if (gain > Math.max(0.002, 2 * se)) pick = 1;
+    }
+    cards = cards.map((d, i) => ({ ...d, count: found[pick][i] }));
+    suggested = { lands: landRows(cards), sources: countSources(cards), sim: checked[pick], changes: landChanges(cards, userCards.map((d) => d.count)), rebuilt: pick === 1, kept, locked };
   }
 
   onProgress({ stage: 'Comparing land counts' });
-  const sweep = await landCountSweep({ cards, format }, [-2, -1, 0, 1, 2], { games: Math.min(games, 3000), play, sim });
+  const sweep = await landCountSweep({ cards, format }, [-2, -1, 0, 1, 2], { games: Math.min(games, 3000), sim, simOpts });
 
   return {
     format: format.name,

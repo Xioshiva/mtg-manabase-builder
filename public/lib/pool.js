@@ -6,15 +6,20 @@
 // simulation for each variant, where a variant is an array of card counts aligned with
 // model.cards (or null for the counts already in model.cards), and resolves to one
 // result per variant, as simulate() would return it.
-import { simulate, simulateChunks, finishSimulation, chunkCount } from './sim.js';
+import { simulate, simulateChunks, finishSimulation, chunkCount, deckSlots, reslot } from './sim.js';
 
-const withCounts = (cards, counts) => (counts ? cards.map((d, i) => ({ ...d, count: counts[i] })) : cards);
+// All variants keep the model's slots where they can, so they play the same shuffled games.
+function withCounts(model, counts) {
+  const slots = model.slots ?? deckSlots(model.cards);
+  if (!counts) return { ...model, slots };
+  return { ...model, cards: model.cards.map((d, i) => ({ ...d, count: counts[i] })), slots: reslot(slots, model.cards, counts) };
+}
 
 // Everything on the calling thread. Used by the tests and with --threads 1.
 export const inlineSimulator = {
   threads: 1,
   async simulateMany(model, variants, opts = {}) {
-    return variants.map((counts) => simulate({ ...model, cards: withCounts(model.cards, counts) }, opts));
+    return variants.map((counts) => simulate(withCounts(model, counts), opts));
   },
   close() {},
 };
@@ -96,7 +101,7 @@ export function createSimPool({ size, spawn }) {
       };
     });
     calls.add(call);
-    const message = { type: 'deck', id: call.id, cards: model.cards, format: plainFormat(model.format) };
+    const message = { type: 'deck', id: call.id, cards: model.cards, slots: model.slots, format: plainFormat(model.format) };
     for (const w of workers) w.handle.post(message);
     variants.forEach((counts, v) => {
       for (let from = 0; from < nChunks; from += perJob) {
@@ -111,7 +116,7 @@ export function createSimPool({ size, spawn }) {
       for (const w of workers) w.handle.post({ type: 'drop', id: call.id });
     }
     return variants.map((counts, v) =>
-      finishSimulation({ ...model, cards: withCounts(model.cards, counts) }, opts, parts[v].filter(Boolean)));
+      finishSimulation(withCounts(model, counts), opts, parts[v].filter(Boolean)));
   }
 
   return { threads: size, simulateMany, close };
@@ -126,7 +131,7 @@ export function createWorkerHandler(post) {
     else if (msg.type === 'run') {
       try {
         const deck = decks.get(msg.deck);
-        const model = { cards: withCounts(deck.cards, msg.counts), format: deck.format };
+        const model = withCounts({ cards: deck.cards, slots: deck.slots, format: deck.format }, msg.counts);
         post({ type: 'part', part: simulateChunks(model, msg.opts, msg.from, msg.to) });
       } catch (err) {
         post({ type: 'error', message: err.message, stack: err.stack });

@@ -146,13 +146,11 @@ function kpis(cur, sug) {
     <p class="muted">± is the 95% margin of error from the number of games simulated. Both manabases play the same shuffled games, so the difference between them is more precise than either ± suggests.</p>`;
 }
 
-function groupSwaps(history) {
-  const counts = new Map();
-  for (const h of history) {
-    const key = `${h.out} → ${h.in}`;
-    counts.set(key, (counts.get(key) || 0) + 1);
-  }
-  return [...counts].map(([k, n]) => `${n > 1 ? n + '× ' : ''}${esc(k)}`).join(', ');
+const landNames = (rows) => rows.map((x) => `${x.count} ${esc(x.name.split(' // ')[0])}`).join(', ');
+function landChangesText({ changes, rebuilt }, yours) {
+  if (!yours) return '';
+  if (!changes.in.length) return '<p class="muted">The search found no swap that clearly helped.</p>';
+  return `<p class="muted"><b>Out:</b> ${landNames(changes.out) || 'nothing'}. <b>In:</b> ${landNames(changes.in)}.${rebuilt ? ' Building from scratch beat swapping lands one by one, so more of them change.' : ''}</p>`;
 }
 
 function landTable(lands) {
@@ -212,7 +210,7 @@ function render(r) {
       ${cur ? `<div><h3>Yours (${cur.lands.reduce((a, l) => a + l.count, 0)} lands)</h3>${landTable(cur.lands)}</div>` : ''}
       ${sug ? `<div><h3>Suggested (${sug.lands.reduce((a, l) => a + l.count, 0)} lands)</h3>${landTable(sug.lands)}
         <h3>Copy into your list</h3><div class="landlist" id="landlist">${sug.lands.map((l) => `${l.count} ${esc(l.name.split(' // ')[0])}`).join('\n')}</div>
-        ${sug.history.length ? `<p class="muted">Changes found by the search: ${groupSwaps(sug.history)}</p>` : '<p class="muted">The search found no swap that clearly helped.</p>'}
+        ${landChangesText(sug, cur)}
         ${sug.locked && sug.locked.length ? `<p class="muted">🔒 Kept as you locked them: ${sug.locked.map(esc).join(', ')}.</p>` : ''}
         ${sug.kept && sug.kept.length ? `<p class="muted">Kept as they are because they do more than make mana: ${sug.kept.map(esc).join(', ')}.</p>` : ''}
         <button id="applySuggested" class="secondary">Use these lands in my list</button>

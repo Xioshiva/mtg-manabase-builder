@@ -55,7 +55,7 @@ test('the full analysis gives the same answer on any number of threads', async (
   const { model } = buildModel(parsed, byName, standard);
   const opts = { model, games: 1000, candidateCards: [] };
   const single = await runAnalysis(opts);
-  assert.ok(single.suggested.history.length > 0);
+  assert.ok(single.suggested.changes.in.length > 0);
   const threads = createNodeSimulator(3);
   try {
     assert.deepEqual(await runAnalysis({ ...opts, sim: threads }), single);
