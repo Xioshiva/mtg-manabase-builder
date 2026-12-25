@@ -1,0 +1,149 @@
+// What the builder page (app.js) and the Tune page (tune.js) share: the card data kept in this
+// browser, the simulation threads and a few formatting helpers.
+import { cardKey } from './lib/decklist.js';
+import { fetchCollection, searchLands, trimCard, landPrices, fetchPrices } from './lib/scryfall.js';
+import { normalizeCard } from './lib/cards.js';
+import { colorDemand } from './lib/sim.js';
+import { COLOR_ORDER } from './lib/mana.js';
+import { landOptions } from './lib/lands.js';
+import { createSimPool } from './lib/pool.js';
+
+const CACHE_KEY = 'manabase-card-cache-v3'; // v3 keeps power and toughness
+try { for (const v of [1, 2]) localStorage.removeItem(`manabase-card-cache-v${v}`); } catch {}
+export const SAMPLE = `Deck
+4 Opt
+4 Consider
+2 Sleight of Hand
+2 Stock Up
+2 Quick Study
+4 Cloudkin Seer
+4 Shock
+4 Lightning Strike
+4 Slickshot Show-Off
+2 Glorybringer
+2 Izzet Charm
+2 Sink into Stupor
+8 Island
+6 Mountain
+4 Spirebluff Canal
+4 Thundering Falls
+2 Riverpyre Verge`;
+
+function loadCache() {
+  try { return JSON.parse(localStorage.getItem(CACHE_KEY) || '{}'); } catch { return {}; }
+}
+function saveCache(cache) {
+  try { localStorage.setItem(CACHE_KEY, JSON.stringify(cache)); } catch {}
+}
+
+// Names Scryfall didn't know this visit, so they aren't asked for again (cardKey).
+export const notOnScryfall = new Set();
+
+// onStatus(text) hears about a lookup, and '' once it is over.
+export async function getCards(names, onStatus = () => {}) {
+  let cache = loadCache();
+  const missing = [...new Set(names.filter((n) => !cache[cardKey(n)] && !notOnScryfall.has(cardKey(n))))];
+  if (missing.length) {
+    onStatus(`Fetching ${missing.length} card${missing.length === 1 ? '' : 's'} from Scryfall…`);
+    try {
+      const res = await fetchCollection(missing);
+      // Re-read: another lookup may have saved cards while this one waited.
+      cache = loadCache();
+      for (const [k, c] of res.cards) cache[k] = trimCard(c);
+      for (const n of res.notFound) notOnScryfall.add(cardKey(n));
+      saveCache(cache);
+    } finally {
+      onStatus('');
+    }
+  }
+  const map = new Map();
+  for (const n of names) if (cache[cardKey(n)]) map.set(cardKey(n), cache[cardKey(n)]);
+  return { map, notFound: names.filter((n) => notOnScryfall.has(cardKey(n))) };
+}
+
+// The cards this browser already has, without asking Scryfall.
+export function cachedCards(names) {
+  const cache = loadCache();
+  const map = new Map();
+  for (const n of names) if (cache[cardKey(n)]) map.set(cardKey(n), cache[cardKey(n)]);
+  return map;
+}
+
+// Saves Scryfall cards we already have (the legal land search) so adding one needs no lookup.
+export function addToCache(cards) {
+  const cache = loadCache();
+  for (const c of cards) {
+    cache[cardKey(c.name)] ??= c;
+    for (const f of c.card_faces || []) cache[cardKey(f.name)] ??= c;
+  }
+  saveCache(cache);
+}
+
+export function deckColorsOf(entries, map) {
+  const defs = entries.map((e) => map.get(cardKey(e.name))).filter(Boolean).map((c) => normalizeCard(c, 1));
+  const demand = colorDemand(defs);
+  return COLOR_ORDER.filter((c) => demand[c] > 0);
+}
+
+// The duals and fetches legal in the format for the deck's colors (cached for the session).
+export async function legalLands(format, colors) {
+  const key = `manabase-lands-v4-${format.legalityKey}-${colors.join('')}`;
+  let lands = null;
+  try { lands = JSON.parse(sessionStorage.getItem(key) || 'null'); } catch {}
+  if (!lands) {
+    lands = landOptions(await searchLands(colors, format.legalityKey), colors, format).map((o) => trimCard(o.card));
+    try { sessionStorage.setItem(key, JSON.stringify(lands)); } catch {}
+    addToCache(lands);
+  }
+  return lands;
+}
+
+// The same lands with the price of their cheapest printing: { lands, prices }. `own` are the
+// deck's lands, which may not be among them. Prices are kept for the session.
+export async function pricedLands(format, colors, own, currency) {
+  const key = `manabase-prices-v1-${format.legalityKey}-${colors.join('')}-${currency}`;
+  let saved = null;
+  try { saved = JSON.parse(sessionStorage.getItem(key) || 'null'); } catch {}
+  if (!saved) {
+    saved = { lands: [], prices: {} };
+    if (colors.length > 1) {
+      const lands = landOptions(await searchLands(colors, format.legalityKey, { currency }), colors, format).map((o) => o.card);
+      saved = { lands: lands.map(trimCard), prices: landPrices(lands, currency) };
+    }
+  }
+  const missing = own.filter((n) => !(cardKey(n) in saved.prices));
+  // null marks a land Scryfall has no price for, so it isn't asked for again.
+  if (missing.length) saved.prices = { ...saved.prices, ...Object.fromEntries(missing.map((n) => [cardKey(n), null])), ...await fetchPrices(missing, currency) };
+  try { sessionStorage.setItem(key, JSON.stringify(saved)); } catch {}
+  return saved;
+}
+
+// Every nonbasic land legal in the format that fits the deck's colors, one-color and utility lands
+// included, with prices: { lands, prices }. Kept for the session.
+export async function everyLand(format, colors, currency) {
+  const key = `manabase-all-lands-v1-${format.legalityKey}-${colors.join('')}-${currency}`;
+  try { const saved = JSON.parse(sessionStorage.getItem(key) || 'null'); if (saved) return saved; } catch {}
+  const found = await searchLands(colors, format.legalityKey, { currency });
+  const out = { lands: found.map(trimCard), prices: landPrices(found, currency) };
+  try { sessionStorage.setItem(key, JSON.stringify(out)); } catch {}
+  return out;
+}
+
+export const pct = (x) => (x * 100).toFixed(1) + '%';
+export const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+export const pips = (colors) => [...colors].map((c) => `<span class="pip ${c}">${c}</span>`).join('');
+
+// Simulations run on one worker per CPU thread (at most 16; each simulation has only 20
+// chunks to share out); the page itself only hands out the work and adds up the results.
+export const THREADS = Math.max(1, Math.min(navigator.hardwareConcurrency || 4, 16));
+export function startPool() {
+  return createSimPool({
+    size: THREADS,
+    spawn(onMessage, onError) {
+      const w = new Worker(new URL('./sim-worker.js', import.meta.url), { type: 'module' });
+      w.onmessage = (e) => onMessage(e.data);
+      w.onerror = (e) => { e.preventDefault(); onError(new Error(e.message || 'a simulation worker failed to start')); };
+      return { post: (msg) => w.postMessage(msg), terminate: () => w.terminate() };
+    },
+  });
+}

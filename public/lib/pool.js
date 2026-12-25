@@ -78,6 +78,14 @@ export function createSimPool({ size, spawn }) {
     for (const w of workers.splice(0)) w.handle.terminate();
   }
 
+  // Drops everything asked for so far (those calls fail with err.cancelled) and stays open for
+  // new work. Workers finish the job they are on, which is a small one.
+  function cancel() {
+    const err = Object.assign(new Error('The simulation was cancelled.'), { cancelled: true });
+    for (const call of [...calls]) call.fail(err);
+    queue.length = 0;
+  }
+
   async function simulateMany(model, variants, opts = {}) {
     if (broken) throw broken;
     if (!variants.length) return [];
@@ -119,7 +127,7 @@ export function createSimPool({ size, spawn }) {
       finishSimulation(withCounts(model, counts), opts, parts[v].filter(Boolean)));
   }
 
-  return { threads: size, simulateMany, close };
+  return { threads: size, simulateMany, cancel, close };
 }
 
 // The worker side: post(message) sends a reply to the pool.
