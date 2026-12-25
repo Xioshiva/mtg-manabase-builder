@@ -25,6 +25,8 @@ On Windows you can also double-click `Start Manabase Builder.cmd`. It starts the
 
 Your browser fetches card data from Scryfall and caches it locally.
 
+The strip at the top of both pages is your manabase drawn with its own art: each land is as wide as its share of your lands, and it changes as you do. The pages follow your system's light or dark setting. Their fonts (Grenze and Alegreya Sans, both under the SIL Open Font License) are in `public/fonts`, so nothing but card data and images comes from the network.
+
 ### Open it at http://manabuilder
 
 To open the app by name instead of localhost:5173, set the name up once:
@@ -45,7 +47,7 @@ Once a deck is loaded, the Cards tab shows every card with its picture, grouped 
 
 - **+ and −** change the number of copies. The text list stays in step, so you can switch between Cards and Text at any time.
 - **Add a card by name** with the box above the cards. Names autocomplete from Scryfall.
-- **🔓 on a land** locks it. The search never swaps a locked land, in either mode. Click 🔒 to unlock it. When you set a land count, the unlocked lands grow or shrink to meet it; if every land is locked, the results say the count couldn't change.
+- **The padlock on a land** locks it. The search never swaps a locked land, in either mode. Click it again to unlock. When you set a land count, the unlocked lands grow or shrink to meet it; if every land is locked, the results say the count couldn't change.
 - **Dual lands legal in the format** for your colors are listed under your lands, best first, with + to add one. The list comes from Scryfall's legality data for the format you pick, so it changes when you switch formats. When a color is short of sources, the results also name the duals that would help.
 - **Use these lands in my list**, under the suggested manabase, swaps your lands for the suggested ones. It asks first if you changed the deck after the analysis.
 - **Sideboard, Companion and Maybeboard** sections from your list are shown under the main deck and kept when the list is rewritten. Only the main deck (and commander) is simulated.
