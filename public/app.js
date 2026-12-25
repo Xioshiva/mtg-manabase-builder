@@ -330,8 +330,10 @@ async function importLink() {
   } catch (err) {
     // Pasting always works, so open the box for it.
     const how = known.site === 'Moxfield' ? 'In Moxfield, use Export, then Copy for MTGA,' : 'On MTGTop8, open the deck and use its MTGO export,';
-    importStatus(`Couldn't import from ${known.site}: ${err.message}. ${how} and paste the list in the Text tab.`, true);
+    importStatus(`Couldn't import from ${known.site}: ${err.message}. ${how} and paste the list in the box below.`, true);
     showView('text');
+    $('deck').focus({ preventScroll: true });
+    $('deck').select(); // so pasting replaces the old list
   } finally {
     $('importLink').disabled = false;
   }

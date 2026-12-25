@@ -49,6 +49,6 @@ export async function fetchMoxfieldDeck(id, { fetchImpl = globalThis.fetch } = {
     lastStatus = res.status;
     if (res.status === 404) break;
   }
-  const why = lastStatus === 404 ? 'deck not found (is it public?)' : `Moxfield returned ${lastStatus}`;
+  const why = lastStatus === 404 ? 'deck not found (is it public?)' : lastStatus === 403 ? "Moxfield doesn't let this app read decks" : `Moxfield returned ${lastStatus}`;
   throw new Error(why);
 }
