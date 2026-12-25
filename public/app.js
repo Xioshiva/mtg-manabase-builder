@@ -8,7 +8,7 @@ import { parseCombos, resolveCombos } from './lib/combo.js';
 import { parseBudget, formatMoney } from './lib/budget.js';
 import { landOptions, landsForColor } from './lib/lands.js';
 import { renderEditor, bindEditor, isLandCard } from './editor.js';
-import { SAMPLE, getCards, cachedCards, notOnScryfall, deckColorsOf, legalLands, pricedLands, pct, esc, pips, THREADS, startPool } from './shared.js';
+import { SAMPLE, getCards, cachedCards, notOnScryfall, deckColorsOf, legalLands, pricedLands, pct, esc, pips, THREADS, startPool, drawStrip } from './shared.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -35,7 +35,7 @@ function delta(a, b, fmt = pct, invert = false) {
   if (Math.abs(d) < 0.0005) return '<span class="d muted">no change</span>';
   const good = invert ? d < 0 : d > 0;
   const shown = fmt === pct ? (d * 100).toFixed(1) + ' pts' : d.toFixed(1);
-  return `<span class="d ${good ? 'up' : 'down'}">${d > 0 ? '+' : ''}${shown}</span>`;
+  return `<span class="d ${good ? 'up' : 'down'}">${d > 0 ? '+' : ''}${shown.replace('-', '−')}</span>`;
 }
 
 const pm = (x, fmt) => `<span class="moe">±${fmt(x)}</span>`;
@@ -54,9 +54,9 @@ function kpis(cur, sug) {
   ];
   const main = sug || cur;
   return `<div class="kpis">${rows.map(([label, get, err, fmt, inv]) => `
-    <div class="kpi"><div class="v">${fmt(get(main))}${err ? ' ' + pm(err(main), fmt === pct ? (x) => pts(x) : (x) => x.toFixed(1)) : ''}</div><div class="l">${label}</div>
-    ${cur && sug ? `<div>${delta(get(cur), get(sug), fmt === pct ? pct : null, inv)} <span class="muted d">vs yours (${fmt(get(cur))})</span></div>` : ''}</div>`).join('')}</div>
-    <p class="muted">± is the 95% margin of error from the number of games simulated. Both manabases play the same shuffled games, so the difference between them is more precise than either ± suggests.</p>`;
+    <div class="kpi"><div class="l">${label}</div><div class="v">${fmt(get(main))}${err ? ' ' + pm(err(main), fmt === pct ? (x) => pts(x) : (x) => x.toFixed(1)) : ''}</div>
+    ${cur && sug ? `<div class="d">${delta(get(cur), get(sug), fmt === pct ? pct : null, inv)} <span class="muted">yours ${fmt(get(cur))}</span></div>` : ''}</div>`).join('')}</div>
+    <p class="muted">± is the 95% margin of error. Both manabases play the same shuffled games, so the difference between them is more precise than either ± suggests.</p>`;
 }
 
 const landNames = (rows) => rows.map((x) => `${x.count} ${esc(x.name.split(' // ')[0])}`).join(', ');
@@ -66,11 +66,16 @@ function landChangesText({ changes, rebuilt }, yours) {
   return `<p class="muted"><b>Out:</b> ${landNames(changes.out) || 'nothing'}. <b>In:</b> ${landNames(changes.in)}.${rebuilt ? ' Building from scratch beat swapping lands one by one, so more of them change.' : ''}</p>`;
 }
 
-function landTable(lands, currency) {
-  const price = (l) => (l.price === null ? 'unknown' : l.price ? formatMoney(l.price, currency) : '–');
-  return `<div class="table-wrap"><table><tr><th class="n">#</th><th>Land</th>${currency ? '<th class="n">Each</th>' : ''}<th>Colors</th><th>Enters</th></tr>
-    ${lands.map((l) => `<tr><td class="n">${l.count}</td><td>${esc(l.name)}</td>${currency ? `<td class="n">${price(l)}</td>` : ''}<td>${pips(l.colors)}</td><td class="muted">${esc(l.how)}</td></tr>`).join('')}
-  </table></div>`;
+// `than`: the lands to compare with, to mark what changed.
+function landTable(lands, currency, than) {
+  const price = (l) => (l.price === null ? 'no price' : l.price ? `${formatMoney(l.price, currency)} each` : '');
+  const old = than && new Map(than.map((l) => [l.name, l.count]));
+  return `<ul class="landrows">${lands.map((l) => {
+    const d = old ? l.count - (old.get(l.name) || 0) : 0;
+    return `<li><b class="n">${l.count}</b><span class="diff">${d ? (d > 0 ? '+' : '−') + Math.abs(d) : ''}</span>
+      <span class="what">${esc(l.name)}<span class="how">${esc(l.how)}</span></span>
+      <span class="end"><span>${pips(l.colors)}</span>${currency && price(l) ? `<span class="muted">${price(l)}</span>` : ''}</span></li>`;
+  }).join('')}</ul>`;
 }
 
 // What the suggested lands cost, and what a bigger budget would buy.
@@ -82,7 +87,7 @@ function budgetSection(r, cur, sug) {
   const value = (s) => (s.combo ? s.combo.turns[s.combo.turns.length - 1].win : s.castOnCurve);
   const u = sug.unlimited;
   const goal = u?.got.combo ? `of games with the combo done by turn ${u.got.combo.turns.length},` : 'of spells castable on curve,';
-  return `<section class="panel"><h2>Budget</h2>
+  return `<section class="panel" id="r-budget" data-nav="Budget"><h2>Budget</h2>
     <p>The suggested lands cost <b class="${sug.cost <= b.limit ? 'ok' : 'bad'}">${m(sug.cost)}</b>${b.owned ? ' on top of the lands you own' : ''}, with a budget of <b>${m(b.limit)}</b>.${cur ? ` The lands in your list are worth ${m(b.currentCost)}.` : ''}</p>
     ${u ? `<p>${u.yours ? `The lands in your list (<b>${m(u.cost)}</b>${b.owned ? ' to buy' : ''}) stay ahead: they reach` : `With no limit, the search would spend <b>${m(u.cost)}</b> and reach`} <b>${pct(value(u.got))}</b> ${goal} instead of ${pct(value(u.had))}.</p>
       ${u.yours ? '' : `<details><summary>See those lands</summary>${landTable(u.lands, b.currency)}</details>`}` : '<p>More money would not clearly help: the search found nothing better without a limit.</p>'}
@@ -101,7 +106,7 @@ function shortHints(r) {
     const picks = landsForColor(options, c).filter((o) => !inDeck.has(cardKey(o.name.split(' // ')[0]))).slice(0, 4);
     return picks.length ? `<li>Short on ${pips(c)} (${yours[c]} of ${r.sourcesNeeded.need[c]}): ${picks.map((o) => `${esc(o.name)} ${pips(o.colors)}`).join(', ')}</li>` : '';
   }).filter(Boolean);
-  return lines.length ? `<h3>Dual lands that would help</h3><ul class="notes">${lines.join('')}</ul><p class="muted">All legal in ${esc(r.format)}. Add them from the card view with +.</p>` : '';
+  return lines.length ? `<h3>Dual lands that would help</h3><ul class="notes">${lines.join('')}</ul><p class="muted">All legal in ${esc(r.format)}. Add them from the card view.</p>` : '';
 }
 
 // What the simulator understood of the typed combos.
@@ -115,7 +120,7 @@ function comboSection(r, cur, sug) {
   if (!info) return '';
   const problems = info.problems.length ? `<ul class="notes">${info.problems.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : '';
   const main = sug || cur;
-  if (!main?.combo) return `<section class="panel"><h2>Combo</h2>${problems}</section>`;
+  if (!main?.combo) return `<section class="panel" id="r-combo" data-nav="Combo"><h2>Combo</h2>${problems}</section>`;
   const c = main.combo, old = cur && sug ? cur.combo : null;
   const last = c.turns[c.turns.length - 1];
   const half = c.turns.find((t) => t.win >= 0.5);
@@ -126,22 +131,24 @@ function comboSection(r, cur, sug) {
   const here = r.sweep.find((s) => s.delta === 0);
   const count = best && here?.combo && best.combo.score - here.combo.score > 2 * here.combo.scoreMoe
     ? `<p>With <b>${best.lands} lands</b> it gets there more often still (${pct(best.combo.turns[c.turns.length - 1].win)} by turn ${last.turn}). See “More or fewer lands?” below.</p>` : '';
-  return `<section class="panel"><h2>Combo by turn</h2>${problems}
+  return `<section class="panel" id="r-combo" data-nav="Combo"><h2>Combo by turn</h2>${problems}
     <p>${comboPieces(info.pieces)}</p>
     <p>${half ? `At least half your games have completed it by <b>turn ${half.turn}</b>.` : `It is completed by turn ${last.turn} in <b>${pct(last.win)}</b> of games.`}
     ${c.avgTurn ? `When it comes together, that is on turn <b>${c.avgTurn.toFixed(1)}</b> on average.` : ''}
     ${gap > 0.02 ? `In ${pct(gap)} of games all the pieces were found by turn ${last.turn} but not the mana or colors for them.` : ''}</p>
+    <p class="key"><span><i class="done"></i>Completed</span><span><i class="have"></i>Every piece found, with or without the mana</span></p>
     <div class="table-wrap"><table class="odds"><tr><th class="n">By turn</th>${old ? '<th class="n">Yours</th>' : ''}<th class="n">${sug ? 'Suggested' : 'Completed'}</th><th></th><th class="n">Pieces found</th></tr>
     ${c.turns.map((t, k) => `<tr><td class="n">${t.turn}</td>${old ? `<td class="n">${pct(old.turns[k].win)}</td>` : ''}<td class="n"><b>${pct(t.win)}</b> ${pm(t.moe, pts)}</td>
       <td class="wide"><div class="bar"><span class="have" style="width:${(t.have * 100).toFixed(1)}%"></span><span style="width:${(t.win * 100).toFixed(1)}%"></span></div></td><td class="n muted">${pct(t.have)}</td></tr>`).join('')}
     </table></div>
-    <p class="muted">Dark bar: completed. Light bar: every piece found, with or without the mana. No opponent is simulated, so nothing gets countered or destroyed; read these as the best case.${info.optimized ? ' The suggested lands were picked for the combo, not for casting the rest of the deck on curve.' : ''}</p>${share}${count}</section>`;
+    <p class="muted">No opponent is simulated, so nothing gets countered or destroyed; read these as the best case.${info.optimized ? ' The suggested lands were picked for the combo, not for casting the rest of the deck on curve.' : ''}</p>${share}${count}</section>`;
 }
 
 let lastResult = null;
 function clearResults() {
   lastResult = null;
   $('results').innerHTML = '';
+  document.body.classList.remove('has-results');
 }
 // What an analysis depends on, to tell whether the deck changed after it.
 const analyzedKey = (format, main) => [format, ...main.map((e) => `${e.count} ${cardKey(e.name)}`).sort()].join('\n');
@@ -154,41 +161,42 @@ function render(r) {
   if (r.unknown.length) problems.push(`Not found on Scryfall (ignored): ${r.unknown.map(esc).join(', ')}`);
   if (r.illegal.length) problems.push(`Not legal in ${r.format}: ${r.illegal.map(esc).join(', ')}`);
   problems.push(...r.warnings.map(esc));
-  if (problems.length) html.push(`<section class="panel"><h2>Check your list</h2><ul class="notes">${problems.map((p) => `<li>${p}</li>`).join('')}</ul></section>`);
+  if (problems.length) html.push(`<section class="panel notice"><h2>Check your list</h2><ul class="notes">${problems.map((p) => `<li>${p}</li>`).join('')}</ul></section>`);
+
+  const count = (lands) => lands.reduce((a, l) => a + l.count, 0);
+  html.push(`<section class="panel verdict" id="r-lands" data-nav="Lands"><h2>${sug ? 'Suggested manabase' : 'Your manabase'}</h2>${kpis(cur, sug)}
+    <div class="grid">
+      ${sug ? `<div><h3>Suggested, ${count(sug.lands)} lands</h3>${landTable(sug.lands, r.budget?.currency, cur?.lands)}
+        ${landChangesText(sug, cur)}
+        ${sug.locked && sug.locked.length ? `<p class="muted">Kept as you locked them: ${sug.locked.map(esc).join(', ')}.</p>` : ''}
+        ${sug.kept && sug.kept.length ? `<p class="muted">Kept as they are because they do more than make mana: ${sug.kept.map(esc).join(', ')}.</p>` : ''}
+        <button id="applySuggested">Use these lands in my list</button>
+        <details class="astext"><summary>Show as text to copy</summary><div class="landlist" id="landlist">${sug.lands.map((l) => `${l.count} ${esc(l.name.split(' // ')[0])}`).join('\n')}</div></details>
+      </div>` : ''}
+      ${cur ? `<div><h3>Yours, ${count(cur.lands)} lands</h3>${landTable(cur.lands, r.budget?.currency)}</div>` : ''}
+    </div></section>`);
 
   const rec = r.recommendedLands;
-  html.push(`<section class="panel"><h2>Recommendation</h2>
+  html.push(`<section class="panel" id="r-sources" data-nav="Color sources"><h2>Land count and color sources</h2>
     <p>Your spells average <b>${r.stats.avgCmc.toFixed(2)}</b> mana value with <b>${r.stats.cheapDrawOrRamp}</b> cheap draw or ramp spells${r.stats.mdfc ? ` and <b>${r.stats.mdfc}</b> spell/land double-faced cards` : ''}.
     Karsten's formula suggests <b>${rec.count} lands</b> (${rec.exact.toFixed(1)}${rec.mdfcCredit ? `, minus ${rec.mdfcCredit} for the double-faced cards` : ''}).
-    ${r.currentLands ? `You play <b>${r.currentLands}</b>.` : ''} The simulation below used <b>${r.landCount}</b>.</p>
+    ${r.currentLands ? `You play <b>${r.currentLands}</b>.` : ''} The simulation used <b>${r.landCount}</b>.</p>
     <div class="table-wrap"><table><tr><th>Color</th><th class="n">Sources needed (90%)</th>${cur ? '<th class="n">Yours</th>' : ''}${sug ? '<th class="n">Suggested</th>' : ''}<th>Hardest card</th></tr>
     ${r.colors.map((c) => {
       const need = r.sourcesNeeded.need[c];
       const mark = (n) => `<span class="${n >= need ? 'ok' : n >= need - 2 ? 'meh' : 'bad'}">${n}</span>`;
-      return `<tr><td>${pips(c)}</td><td class="n">${need}</td>${cur ? `<td class="n">${mark(cur.sources[c])}</td>` : ''}${sug ? `<td class="n">${mark(sug.sources[c])}</td>` : ''}<td class="muted">${esc(r.sourcesNeeded.why[c] || '')}</td></tr>`;
+      return `<tr><td>${pips(c)}</td><td class="n">${need}</td>${cur ? `<td class="n">${mark(cur.sources[c])}</td>` : ''}${sug ? `<td class="n">${mark(sug.sources[c])}</td>` : ''}<td class="muted">${esc(r.sourcesNeeded.why[c] || '').replace(/\{([WUBRGC])\}/g, (_, m) => pips(m))}</td></tr>`;
     }).join('')}</table></div>
-    <p class="muted">Sources needed is a quick probability estimate; the simulated numbers below are the real test.</p>
+    <p class="muted">Sources needed is a quick probability estimate; the simulated numbers are the real test.</p>
     ${shortHints(r)}
   </section>`);
-
-  html.push(`<section class="panel"><h2>${sug ? 'Suggested manabase' : 'Your manabase'}</h2>${kpis(cur, sug)}
-    <div class="grid">
-      ${cur ? `<div><h3>Yours (${cur.lands.reduce((a, l) => a + l.count, 0)} lands)</h3>${landTable(cur.lands, r.budget?.currency)}</div>` : ''}
-      ${sug ? `<div><h3>Suggested (${sug.lands.reduce((a, l) => a + l.count, 0)} lands)</h3>${landTable(sug.lands, r.budget?.currency)}
-        <h3>Copy into your list</h3><div class="landlist" id="landlist">${sug.lands.map((l) => `${l.count} ${esc(l.name.split(' // ')[0])}`).join('\n')}</div>
-        ${landChangesText(sug, cur)}
-        ${sug.locked && sug.locked.length ? `<p class="muted">🔒 Kept as you locked them: ${sug.locked.map(esc).join(', ')}.</p>` : ''}
-        ${sug.kept && sug.kept.length ? `<p class="muted">Kept as they are because they do more than make mana: ${sug.kept.map(esc).join(', ')}.</p>` : ''}
-        <button id="applySuggested" class="secondary">Use these lands in my list</button>
-      </div>` : ''}
-    </div></section>`);
 
   html.push(budgetSection(r, cur, sug));
   html.push(comboSection(r, cur, sug));
 
   const spellsCur = cur ? new Map(cur.sim.spells.map((s) => [s.name, s])) : new Map();
   const main = sug || cur;
-  html.push(`<section class="panel"><h2>Can you cast each spell on curve?</h2>
+  html.push(`<section class="panel" id="r-spells" data-nav="Spells"><h2>Can you cast each spell on curve?</h2>
     <p class="muted">When you hold the card on the turn equal to its mana value, how often can your lands pay for it? “Lands but not colors” counts games where you had enough lands but the wrong colors or a tapped land.</p>
     <div class="table-wrap"><table><tr><th>Spell</th><th class="n">MV</th><th class="n">Copies</th>${cur && sug ? '<th class="n">Yours</th>' : ''}<th class="n">${sug ? 'Suggested' : 'Castable'}</th><th class="n">Lands but not colors</th><th></th></tr>
     ${main.sim.spells.sort((a, b) => a.cmc - b.cmc || a.name.localeCompare(b.name)).map((s) => {
@@ -201,7 +209,7 @@ function render(r) {
         <td><div class="bar"><span style="width:${(s.onCurve * 100).toFixed(0)}%"></span></div></td></tr>`;
     }).join('')}</table></div></section>`);
 
-  html.push(`<section class="panel"><h2>Land drops by turn</h2><div class="table-wrap"><table>
+  html.push(`<section class="panel" id="r-drops" data-nav="Land drops"><h2>Land drops by turn</h2><div class="table-wrap"><table>
     <tr><th>Turn</th>${main.sim.turns.map((t) => `<th class="n">${t.turn}</th>`).join('')}</tr>
     ${cur && sug ? `<tr><td>Hit land drop (yours)</td>${cur.sim.turns.map((t) => `<td class="n">${pct(t.hitLandDrop)}</td>`).join('')}</tr>` : ''}
     <tr><td>Hit land drop${cur && sug ? ' (suggested)' : ''}</td>${main.sim.turns.map((t) => `<td class="n">${pct(t.hitLandDrop)}</td>`).join('')}</tr>
@@ -210,19 +218,22 @@ function render(r) {
     </table></div>
     <p class="muted">${main.sim.games.toLocaleString()} games. Draw and selection spells cast per game: ${main.sim.drawSpellsPerGame.toFixed(2)}, extra cards drawn: ${main.sim.extraCardsPerGame.toFixed(2)}. Average opening hand kept: ${main.sim.avgKept.toFixed(2)} cards.</p></section>`);
 
-  html.push(`<section class="panel"><h2>More or fewer lands?</h2>
+  html.push(`<section class="panel" id="r-count" data-nav="Land count"><h2>More or fewer lands?</h2>
     <p class="muted">Same deck with a few lands added (cutting the most expensive spells) or removed (replaced by a generic two-drop).</p>
     <div class="table-wrap"><table><tr><th class="n">Lands</th><th class="n">Castable on curve</th><th class="n">4th land on turn 4</th><th class="n">Flooded</th><th class="n">Mana spent by T7</th>${r.combo?.turns ? `<th class="n">Combo by T${Math.ceil(r.combo.turns / 2)}</th><th class="n">Combo by T${r.combo.turns}</th>` : ''}</tr>
-    ${r.sweep.map((s) => `<tr${s.delta === 0 ? ' style="font-weight:700"' : ''}><td class="n">${s.lands}</td><td class="n">${pct(s.castOnCurve)}</td><td class="n">${pct(s.fourthLandOnTurn4)}</td><td class="n">${pct(s.floodRate)}</td><td class="n">${s.manaSpent.toFixed(1)}</td>${s.combo ? `<td class="n">${pct(s.combo.turns[Math.ceil(r.combo.turns / 2) - 1].win)}</td><td class="n">${pct(s.combo.turns[r.combo.turns - 1].win)}</td>` : ''}</tr>`).join('')}
+    ${r.sweep.map((s) => `<tr${s.delta === 0 ? ' class="now"' : ''}><td class="n">${s.lands}</td><td class="n">${pct(s.castOnCurve)}</td><td class="n">${pct(s.fourthLandOnTurn4)}</td><td class="n">${pct(s.floodRate)}</td><td class="n">${s.manaSpent.toFixed(1)}</td>${s.combo ? `<td class="n">${pct(s.combo.turns[Math.ceil(r.combo.turns / 2) - 1].win)}</td><td class="n">${pct(s.combo.turns[r.combo.turns - 1].win)}</td>` : ''}</tr>`).join('')}
     </table></div></section>`);
 
-  html.push(`<section class="panel"><h2>Draw spells and tutors</h2>
+  html.push(`<section class="panel" id="r-draw" data-nav="Card draw"><h2>Draw spells and tutors</h2>
     ${r.drawSpells.length ? `<div class="table-wrap"><table><tr><th>Card</th><th class="n">Copies</th><th class="n">MV</th><th>Read as</th></tr>
     ${r.drawSpells.map((d) => `<tr><td>${esc(d.name)}</td><td class="n">${d.count}</td><td class="n">${d.cmc}</td><td>${esc(d.effect)}</td></tr>`).join('')}</table></div>` : '<p class="muted">None found in this list.</p>'}
     ${r.notes.length ? `<h3>Notes</h3><ul class="notes">${[...new Set(r.notes)].map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
   </section>`);
 
   $('results').innerHTML = html.join('');
+  const nav = [...$('results').querySelectorAll('[data-nav]')].map((el) => `<a href="#${el.id}">${el.dataset.nav}</a>`).join('');
+  $('results').insertAdjacentHTML('afterbegin', `<nav class="jump" aria-label="Results">${nav}<a href="#main">Back to deck</a></nav>`);
+  document.body.classList.add('has-results');
 }
 
 let pool = null;
@@ -281,6 +292,7 @@ async function run() {
     if (id !== runId) return;
     render({ ...result, unknown: built.unknown, illegal: built.illegal, warnings: built.warnings, analyzed: analyzedKey(format.id, parsed.main) });
     setStatus('Done.');
+    $('results').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   } catch (err) {
     if (id !== runId) return;
     setStatus('Error: ' + err.message);
@@ -412,6 +424,8 @@ $('comboBox').addEventListener('click', (e) => {
 
 function drawEditor() {
   readCombo();
+  $('intro').hidden = state.deck.main.length > 0;
+  drawStrip(state.deck.main.map((e) => ({ ...e, card: state.cards.get(cardKey(e.name)) })).filter((e) => isBasicName(e.name) || isLandCard(e.card)));
   renderEditor($('editor'), {
     deck: state.deck, cards: state.cards, locks: state.locks, notFound: notOnScryfall, formatName: FORMATS[$('format').value].name,
     landOptions: state.lands.options, showAllLands: state.showAllLands, landsOpen: state.landsOpen,
@@ -587,11 +601,11 @@ $('saveDeck').addEventListener('click', () => {
 });
 $('deleteDeck').addEventListener('click', () => {
   const name = $('savedDecks').value;
-  if (!name || !confirm(`Delete the saved deck "${name}"?`)) return;
+  if (!name || !confirm(`Delete the saved deck “${name}”?`)) return;
   store.remove(name);
   if (openedName && openedName.toLowerCase() === name.toLowerCase()) openedName = null;
   listSaved();
-  setStatus(`Deleted "${name}".`);
+  setStatus(`Deleted “${name}”.`);
 });
 $('downloadDeck').addEventListener('click', () => {
   const name = $('deckName').value.trim() || 'deck';

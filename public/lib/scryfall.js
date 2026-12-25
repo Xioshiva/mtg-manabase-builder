@@ -90,7 +90,7 @@ export async function fetchPrices(names, currency = 'eur', { fetchImpl = globalT
 }
 
 // Keep only the fields the builder reads, so card data is small enough to cache.
-const FIELDS = ['name', 'layout', 'mana_cost', 'cmc', 'type_line', 'oracle_text', 'produced_mana', 'color_identity', 'legalities', 'power', 'toughness'];
+const FIELDS = ['name', 'layout', 'mana_cost', 'cmc', 'type_line', 'oracle_text', 'produced_mana', 'color_identity', 'legalities', 'power', 'toughness', 'artist'];
 const IMAGE_SIZES = ['small', 'normal'];
 
 // { small, normal } from Scryfall's image_uris, or undefined when it has neither.

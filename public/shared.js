@@ -1,15 +1,15 @@
 // What the builder page (app.js) and the Tune page (tune.js) share: the card data kept in this
 // browser, the simulation threads and a few formatting helpers.
 import { cardKey } from './lib/decklist.js';
-import { fetchCollection, searchLands, trimCard, landPrices, fetchPrices } from './lib/scryfall.js';
-import { normalizeCard } from './lib/cards.js';
+import { fetchCollection, searchLands, trimCard, landPrices, fetchPrices, cardImage } from './lib/scryfall.js';
+import { normalizeCard, landColors } from './lib/cards.js';
 import { colorDemand } from './lib/sim.js';
-import { COLOR_ORDER } from './lib/mana.js';
+import { COLOR_ORDER, COLOR_BITS } from './lib/mana.js';
 import { landOptions } from './lib/lands.js';
 import { createSimPool } from './lib/pool.js';
 
-const CACHE_KEY = 'manabase-card-cache-v3'; // v3 keeps power and toughness
-try { for (const v of [1, 2]) localStorage.removeItem(`manabase-card-cache-v${v}`); } catch {}
+const CACHE_KEY = 'manabase-card-cache-v4'; // v4 keeps the artist
+try { for (const v of [1, 2, 3]) localStorage.removeItem(`manabase-card-cache-v${v}`); } catch {}
 export const SAMPLE = `Deck
 4 Opt
 4 Consider
@@ -87,7 +87,7 @@ export function deckColorsOf(entries, map) {
 
 // The duals and fetches legal in the format for the deck's colors (cached for the session).
 export async function legalLands(format, colors) {
-  const key = `manabase-lands-v4-${format.legalityKey}-${colors.join('')}`;
+  const key = `manabase-lands-v5-${format.legalityKey}-${colors.join('')}`;
   let lands = null;
   try { lands = JSON.parse(sessionStorage.getItem(key) || 'null'); } catch {}
   if (!lands) {
@@ -101,7 +101,7 @@ export async function legalLands(format, colors) {
 // The same lands with the price of their cheapest printing: { lands, prices }. `own` are the
 // deck's lands, which may not be among them. Prices are kept for the session.
 export async function pricedLands(format, colors, own, currency) {
-  const key = `manabase-prices-v1-${format.legalityKey}-${colors.join('')}-${currency}`;
+  const key = `manabase-prices-v2-${format.legalityKey}-${colors.join('')}-${currency}`;
   let saved = null;
   try { saved = JSON.parse(sessionStorage.getItem(key) || 'null'); } catch {}
   if (!saved) {
@@ -121,7 +121,7 @@ export async function pricedLands(format, colors, own, currency) {
 // Every nonbasic land legal in the format that fits the deck's colors, one-color and utility lands
 // included, with prices: { lands, prices }. Kept for the session.
 export async function everyLand(format, colors, currency) {
-  const key = `manabase-all-lands-v1-${format.legalityKey}-${colors.join('')}-${currency}`;
+  const key = `manabase-all-lands-v2-${format.legalityKey}-${colors.join('')}-${currency}`;
   try { const saved = JSON.parse(sessionStorage.getItem(key) || 'null'); if (saved) return saved; } catch {}
   const found = await searchLands(colors, format.legalityKey, { currency });
   const out = { lands: found.map(trimCard), prices: landPrices(found, currency) };
@@ -132,6 +132,52 @@ export async function everyLand(format, colors, currency) {
 export const pct = (x) => (x * 100).toFixed(1) + '%';
 export const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 export const pips = (colors) => [...colors].map((c) => `<span class="pip ${c}">${c}</span>`).join('');
+
+// ---- The strip of land art at the top of both pages ----
+const slices = new Map(); // cardKey -> element, kept so a changed count slides instead of jumping
+
+// lands: [{ name, count, card }] with the Scryfall card, if known. Each land is as wide as its
+// share of the manabase. With no lands the strip shows the five colors.
+export function drawStrip(lands) {
+  const strip = document.getElementById('strip');
+  const shown = new Map();
+  for (const l of lands) if (l.count > 0) {
+    const old = shown.get(cardKey(l.name));
+    if (old) old.count += l.count; else shown.set(cardKey(l.name), { ...l });
+  }
+  const none = !shown.size;
+  strip.classList.toggle('none', none);
+  if (none) for (const c of COLOR_ORDER) shown.set(`color ${c}`, { count: 1, color: c });
+  for (const [k, el] of slices) if (!shown.has(k)) { el.remove(); slices.delete(k); }
+  for (const [k, l] of shown) {
+    let el = slices.get(k);
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'slice';
+      el.innerHTML = l.color ? pips(l.color) : `<b></b><span>${esc(l.name.split(' // ')[0])}</span>`;
+      slices.set(k, el);
+    }
+    const art = cardImage(l.card, 'normal')?.replace('/normal/', '/art_crop/');
+    if (el.dataset.art !== String(art)) {
+      el.dataset.art = String(art);
+      const L = l.card && normalizeCard(l.card, 1).land;
+      const mask = L ? landColors(L, { restricted: true }) : 0;
+      const cs = l.color ? [l.color] : COLOR_ORDER.filter((c) => mask & COLOR_BITS[c]);
+      const stops = (cs.length ? cs : ['C']).map((c) => `var(--${c})`);
+      el.style.backgroundImage = `${art ? `url("${encodeURI(decodeURI(art))}"), ` : ''}linear-gradient(100deg, ${stops.length > 1 ? stops.join(', ') : `${stops[0]}, ${stops[0]}`})`;
+    }
+    el.style.flexGrow = l.count;
+    if (!none) {
+      el.title = `${l.count} ${l.name}${l.card?.artist ? `, art by ${l.card.artist}` : ''}`;
+      el.firstChild.textContent = l.count;
+    }
+    if (strip.children[[...shown.keys()].indexOf(k)] !== el) strip.insertBefore(el, strip.children[[...shown.keys()].indexOf(k)] ?? null);
+  }
+  const total = none ? 0 : [...shown.values()].reduce((a, l) => a + l.count, 0);
+  strip.setAttribute('aria-label', none ? 'No lands yet' : `${total} lands: ${[...shown.values()].map((l) => `${l.count} ${l.name}`).join(', ')}`);
+  const artists = [...new Set([...shown.values()].map((l) => l.card?.artist).filter(Boolean))];
+  document.getElementById('credit').textContent = artists.length ? `Art by ${artists.join(', ')}. © Wizards of the Coast.` : '';
+}
 
 // Simulations run on one worker per CPU thread (at most 16; each simulation has only 20
 // chunks to share out); the page itself only hands out the work and adds up the results.

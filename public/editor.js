@@ -8,6 +8,8 @@ import { normalizeCard } from './lib/cards.js';
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const pips = (colors) => [...colors].map((c) => `<span class="pip ${c}">${c}</span>`).join('');
 
+const padlock = (shut) => `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 7h8a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z" fill="currentColor"/><path d="${shut ? 'M5 7V5a3 3 0 0 1 6 0v2' : 'M5 7V4.500a3 3 0 0 1 5.800-1'}" fill="none" stroke="currentColor" stroke-width="1.600"/></svg>`;
+
 const GROUPS = ['Creatures', 'Planeswalkers', 'Battles', 'Instants', 'Sorceries', 'Artifacts', 'Enchantments', 'Other', 'Lands'];
 
 function frontType(sc) {
@@ -39,10 +41,9 @@ function tile(entry, section, sc, locked, missing) {
   const key = esc(entry.name);
   return `<div class="tile${locked ? ' locked' : ''}" data-name="${key}" data-section="${section}">
     <div class="art">${img ? `<img src="${esc(img)}" alt="${key}" loading="lazy" width="146" height="204">` : `<div class="noimg">${key}${missing ? '<br><span class="muted">not found on Scryfall</span>' : ''}</div>`}
-      <span class="count">${entry.count}</span>
-      ${land ? `<button class="lock" data-act="lock" aria-pressed="${locked}" title="${locked ? 'Locked: the search keeps this land as it is. Click to unlock.' : 'Lock this land so the search never swaps it.'}">${locked ? '🔒' : '🔓'}</button>` : ''}
+      ${land ? `<button class="lock" data-act="lock" aria-label="Lock ${key}" aria-pressed="${locked}" title="${locked ? 'Locked: the search keeps this land as it is. Click to unlock.' : 'Lock this land so the search never swaps it.'}">${padlock(locked)}</button>` : ''}
     </div>
-    <div class="qty"><button class="secondary" data-act="dec" aria-label="Remove one ${key}">−</button><span class="name" title="${key}">${key}</span><button class="secondary" data-act="inc" aria-label="Add one ${key}">+</button></div>
+    <div class="qty"><button class="secondary" data-act="dec" aria-label="Remove one ${key}">−</button><span class="n" title="${key}">${entry.count}</span><button class="secondary" data-act="inc" aria-label="Add one ${key}">+</button></div>
   </div>`;
 }
 
@@ -67,7 +68,8 @@ export function renderEditor(el, { deck, cards, locks, notFound = new Set(), for
   const lands = groups.get('Lands').reduce((a, e) => a + e.count, 0);
   const locked = deck.main.filter((e) => locks.has(cardKey(e.name)) && isLandCard(cards.get(cardKey(e.name)))).length;
   const side = (deck.sideboard || []).reduce((a, e) => a + e.count, 0);
-  const html = [`<p class="summary"><b>${total}</b> cards · <b>${lands}</b> lands · <b>${total - lands}</b> spells${side ? ` · ${side} in the sideboard` : ''}${locked ? ` · 🔒 ${locked} locked` : ''}</p>`];
+  const html = [`<p class="summary"><b>${total}</b> cards &ensp;<b>${lands}</b> lands &ensp;<b>${total - lands}</b> spells${side ? `&ensp;<b>${side}</b> in the sideboard` : ''}${locked ? `&ensp;<b>${locked}</b> locked` : ''}</p>`];
+  if (lands) html.push('<p class="hint tip">Lock a land with the padlock on its card, and the search never swaps it.</p>');
   html.push(section('Commander', deck.commander || [], 'commander', cards, locks, notFound));
   html.push(section('Companion', deck.companion || [], 'companion', cards, locks, notFound));
   for (const g of GROUPS) html.push(section(g, groups.get(g), 'main', cards, locks, notFound));
@@ -79,21 +81,26 @@ export function renderEditor(el, { deck, cards, locks, notFound = new Set(), for
     const inDeck = new Map(deck.main.map((e) => [cardKey(e.name), e.count]));
     const shown = showAllLands ? landOptions : landOptions.slice(0, 12);
     html.push(`<details class="duals"${landsOpen ? ' open' : ''}><summary><h3>Dual lands legal in ${esc(formatName)} for your colors <span class="muted">(${landOptions.length})</span></h3></summary>
-      <p class="hint tip">Best first. A green frame means the deck already plays it; + adds a copy.</p>
+      <p class="hint tip">Best first. The number is how many your deck plays.</p>
       <div class="tiles small">${shown.map((o) => {
         const have = inDeck.get(cardKey(o.name.split(' // ')[0])) || 0;
         const img = cardImage(o.card, 'normal');
         return `<div class="tile option${have ? ' have' : ''}" data-name="${esc(o.name)}">
           <div class="art">${img ? `<img src="${esc(img)}" alt="${esc(o.name)}" loading="lazy" width="146" height="204">` : `<div class="noimg">${esc(o.name)}</div>`}
-            ${have ? `<span class="count">${have}</span>` : ''}</div>
-          <div class="qty"><span class="name" title="${esc(o.name)}">${esc(o.name)}</span><button class="secondary" data-act="add-land" aria-label="Add one ${esc(o.name)}">+</button></div>
+          </div>
+          <div class="qty"><span class="n" title="${esc(o.name)}">${have || ''}</span><button class="secondary" data-act="add-land" aria-label="Add one ${esc(o.name)}">Add</button></div>
           <div class="how">${pips(o.colors)} ${esc(o.how)}</div>
         </div>`;
       }).join('')}</div>
       ${landOptions.length > shown.length ? `<button class="secondary more" data-act="more-lands">Show all ${landOptions.length}</button>` : ''}
     </details>`);
   }
+  // The redraw replaces the button that was just pressed; put keyboard focus back on its twin.
+  const at = el.contains(document.activeElement) && document.activeElement.dataset.act;
+  const from = at && document.activeElement.closest('.tile')?.dataset;
+  const was = from && { name: from.name, section: from.section };
   el.innerHTML = html.join('');
+  if (was) [...el.querySelectorAll('.tile')].find((t) => t.dataset.name === was.name && t.dataset.section === was.section)?.querySelector(`[data-act="${at}"]`)?.focus({ preventScroll: true });
 }
 
 // One listener for every button in the editor.

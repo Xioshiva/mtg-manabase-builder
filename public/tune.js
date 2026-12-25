@@ -11,7 +11,7 @@ import { landOptions } from './lib/lands.js';
 import { priceOf, parseBudget, formatMoney } from './lib/budget.js';
 import { createDeckStore } from './lib/deckstore.js';
 import { createTuner, toNames, fromNames, landTotal, missing, sourceCheck, landCost, readCombo, playVersion, verdict, suggestSwaps, toDeck } from './lib/tune.js';
-import { SAMPLE, getCards, addToCache, deckColorsOf, everyLand, pct, esc, pips, startPool } from './shared.js';
+import { SAMPLE, getCards, addToCache, deckColorsOf, everyLand, pct, esc, pips, startPool, drawStrip } from './shared.js';
 
 const $ = (id) => document.getElementById(id);
 const STATE_KEY = 'manabase-tune-v1';
@@ -73,8 +73,9 @@ async function load() {
   deck = parseDecklist(deckText);
   $('empty').hidden = deck.main.length > 0;
   $('bench').hidden = true;
+  $('peek').hidden = true;
   $('problems').innerHTML = '';
-  if (!deck.main.length) return;
+  if (!deck.main.length) { drawStrip([]); return; }
 
   // The versions of this deck from last time, if it is still the same list.
   let saved = readJson(STATE_KEY);
@@ -192,7 +193,7 @@ $('addLand').addEventListener('submit', (e) => {
   if (i < 0) {
     const c = lands?.lands.find((x) => cardKey(x.name) === cardKey(name) || cardKey(front(x.name)) === cardKey(name));
     if (!c) {
-      $('addHint').textContent = lands ? `No land called "${name}" is legal in ${tuner.format.name} for this deck's colors.` : 'Still looking up the legal lands. Try again in a moment.';
+      $('addHint').textContent = lands ? `No land called “${name}” is legal in ${tuner.format.name} for this deck's colors.` : 'Still looking up the legal lands. Try again in a moment.';
       return;
     }
     addToCache([c]);
@@ -223,7 +224,7 @@ function row(d, i, priceList) {
     <button class="secondary" data-step="-1" aria-label="One ${esc(d.name)} less"${counts[i] ? '' : ' disabled'}>−</button>
     <span class="n" aria-label="copies">${counts[i]}</span>
     <button class="secondary" data-step="1" aria-label="One ${esc(d.name)} more"${canAdd(i) ? '' : ' disabled'}>+</button>
-    <span class="diff ${diff > 0 ? 'up' : 'down'}">${diff ? (diff > 0 ? '+' : '−') + Math.abs(diff) : ''}</span>
+    <span class="diff">${diff ? (diff > 0 ? '+' : '−') + Math.abs(diff) : ''}</span>
     <span class="what"><span class="name" data-card="${esc(cardKey(d.name))}">${esc(front(d.name))}</span>
       ${L ? `<span class="how">${esc(landSummary(L))}${notes.map((n) => `. ${n}`).join('')}</span>` : ''}</span>
     <span class="end">${L ? `<span>${pips([...COLOR_ORDER, 'C'].filter((c) => mask & COLOR_BITS[c]))}</span>` : `<span class="muted">MV ${d.spell?.cmc ?? '–'}</span>`}${p === null ? '<span class="muted">no price</span>' : p ? `<span class="muted">${money(p)} each</span>` : ''}</span>
@@ -246,6 +247,7 @@ function drawBench() {
   const n = landTotal(tuner, counts);
   const check = sourceCheck(tuner, counts);
   const gap = missing(tuner, counts);
+  drawStrip(tuner.cards.map((d, i) => ({ name: d.name, count: d.land ? counts[i] : 0, card: cards.get(cardKey(d.name)) })));
   $('landsTitle').textContent = `${n} lands`;
   $('sources').innerHTML = `<p class="sources">${check.rows.map((r) => `<span title="${esc(r.why)}">${pips(r.color)} <b class="${r.have >= r.need ? 'ok' : r.have >= r.need - 2 ? 'meh' : 'bad'}">${r.have}</b> of ${r.need} sources</span>`).join('')}<span class="muted">Karsten's formula: ${check.recommended} lands</span></p>
     ${gap > 0 ? `<p class="meh">${gap} card${gap > 1 ? 's' : ''} short of ${tuner.size}. Until you fill ${gap > 1 ? 'them, those slots are' : 'it, that slot is'} played as a blank two-mana spell.</p>` : gap < 0 ? `<p class="meh">${-gap} card${gap < -1 ? 's' : ''} over ${tuner.size}. Take ${gap < -1 ? 'some' : 'one'} out.</p>` : ''}`;
@@ -299,11 +301,11 @@ async function play() {
   $('odds').classList.add('stale');
   try {
     if (!results.has(keyOf(mine, s))) {
-      $('status').textContent = 'playing…';
+      $('status').textContent = 'Playing…';
       const [a, b] = await Promise.all([result(mine, quick), result(base, quick)]);
       if (id !== runId) return;
       drawOdds(a, b, same(mine, base));
-      $('status').textContent = `quick look, playing ${s.games.toLocaleString()} games…`;
+      $('status').textContent = `Quick look, playing ${s.games.toLocaleString()} games…`;
     }
     const [a, b] = await Promise.all([result(mine, s), result(base, s)]);
     if (id !== runId) return;
@@ -348,16 +350,18 @@ function drawOdds(a, b, isSame) {
   const calls = isSame ? `This is the version you compare with (${name}). Change a land to see the difference.`
     : `Against ${name}: ${[call(a.curve, b.curve, 'for casting your spells'), a.combo && b.combo && call(a.combo, b.combo, 'for the combo')].filter(Boolean).join(', ')}.`;
   $('odds').innerHTML = `<p>${calls}</p><div class="kpis">${tiles.map(([label, get, isPct, low]) => `<div class="kpi">
-      <div class="v">${isPct ? pct(get(a.curve)) : get(a.curve).toFixed(1)}</div><div class="l">${label}</div>
+      <div class="l">${label}</div><div class="v">${isPct ? pct(get(a.curve)) : get(a.curve).toFixed(1)}</div>
       ${isSame ? '' : `<div class="d">${change(get(a.curve), get(b.curve), isPct, low)}</div>`}</div>`).join('')}</div>
     ${a.combo ? comboTable(a.combo.combo, b.combo?.combo, isSame) : ''}`;
+  $('peek').hidden = false;
+  $('peek').innerHTML = `<b>${pct(a.curve.castOnCurve)}</b> on curve ${isSame ? '' : change(a.curve.castOnCurve, b.curve.castOnCurve, true)}${a.combo ? ` <b>${pct(a.combo.combo.turns.at(-1).win)}</b> combo` : ''}`;
   const old = new Map(b.curve.spells.map((s) => [s.name, s]));
   $('spellTable').innerHTML = `<div class="table-wrap"><table><tr><th>Spell</th><th class="n">MV</th><th class="n">Castable</th>${isSame ? '' : '<th class="n">Change</th>'}<th class="n">Lands but not colors</th></tr>
     ${[...a.curve.spells].sort((x, y) => x.cmc - y.cmc || x.name.localeCompare(y.name)).map((s) => `<tr><td>${esc(front(s.name))}</td><td class="n">${s.cmc}</td><td class="n ${s.onCurve >= 0.9 ? 'ok' : s.onCurve >= 0.8 ? 'meh' : 'bad'}">${pct(s.onCurve)}</td>${isSame ? '' : `<td class="n">${old.has(s.name) ? change(s.onCurve, old.get(s.name).onCurve, true) : ''}</td>`}<td class="n">${pct(s.enoughLands * (1 - s.onCurveGivenEnough))}</td></tr>`).join('')}</table></div>`;
 }
 
 function comboTable(c, old, isSame) {
-  return `<h3>Combo done by turn</h3><div class="table-wrap"><table class="odds"><tr><th class="n">Turn</th><th class="n">Done</th>${isSame || !old ? '' : '<th class="n">Change</th>'}<th></th><th class="n">Pieces found</th></tr>
+  return `<h3>Combo done by turn</h3><p class="key"><span><i class="done"></i>Done</span><span><i class="have"></i>Every piece found, with or without the mana</span></p><div class="table-wrap"><table class="odds"><tr><th class="n">Turn</th><th class="n">Done</th>${isSame || !old ? '' : '<th class="n">Change</th>'}<th></th><th class="n">Pieces found</th></tr>
     ${c.turns.map((t, k) => `<tr><td class="n">${t.turn}</td><td class="n"><b>${pct(t.win)}</b></td>${isSame || !old ? '' : `<td class="n">${change(t.win, old.turns[k].win, true)}</td>`}
       <td class="wide"><div class="bar"><span class="have" style="width:${(t.have * 100).toFixed(1)}%"></span><span style="width:${(t.win * 100).toFixed(1)}%"></span></div></td><td class="n muted">${pct(t.have)}</td></tr>`).join('')}</table></div>`;
 }
@@ -379,7 +383,7 @@ function drawVersions() {
     ${line('On the bench now', counts, '', 'now')}
     ${versions.map((v) => {
       const c = fromNames(tuner, v.names);
-      return line(esc(v.name), c, `<span class="row" data-v="${v.id}"><button class="secondary small" data-do="compare" aria-pressed="${v.id === compareId}">${v.id === compareId ? 'Comparing' : 'Compare'}</button><button class="secondary small" data-do="open"${same(c, counts) ? ' disabled' : ''}>Open</button>${v.id ? `<button class="secondary small" data-do="remove" aria-label="Remove ${esc(v.name)}">✕</button>` : ''}</span>`);
+      return line(esc(v.name), c, `<span class="row" data-v="${v.id}"><button class="secondary small" data-do="compare" aria-pressed="${v.id === compareId}">${v.id === compareId ? 'Comparing' : 'Compare'}</button><button class="secondary small" data-do="open"${same(c, counts) ? ' disabled' : ''}>Open</button>${v.id ? `<button class="secondary small" data-do="remove" aria-label="Remove ${esc(v.name)}">Remove</button>` : ''}</span>`);
     }).join('')}</table></div>`;
   $('keep').disabled = versions.some((v) => same(fromNames(tuner, v.names), counts));
 }
@@ -520,8 +524,8 @@ document.addEventListener('mouseover', (e) => {
   if (!src) return;
   $('preview').src = src;
   const box = e.target.getBoundingClientRect();
-  $('preview').style.left = `${Math.min(box.right + 16, innerWidth - 240)}px`;
-  $('preview').style.top = `${Math.max(8, Math.min(box.top - 60, innerHeight - 325))}px`;
+  $('preview').style.left = `${Math.min(box.right + 16, innerWidth - 260)}px`;
+  $('preview').style.top = `${Math.max(8, Math.min(box.top - 60, innerHeight - 350))}px`;
 });
 
 // The Build page changed the deck in another tab, or the Back button brought this page back.
