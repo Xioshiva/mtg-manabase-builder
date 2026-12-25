@@ -426,7 +426,7 @@ $('suggest').addEventListener('click', async () => {
   const over = limit !== null && landCost(tuner, counts, prices(), owned()).total > limit;
   try {
     const forCombo = !$('goalLabel').hidden && $('goal').value === 'combo';
-    const found = await suggestSwaps(tuner, counts, { ...s, limit, prices: lands ? prices() : null, owned: owned(), forCombo, onProgress: (t) => { if (id === runId) $('swapStatus').textContent = `${t}…`; } }, getPool());
+    const found = await suggestSwaps(tuner, counts, { ...s, limit, prices: lands ? prices() : null, owned: owned(), locked: new Set(readJson('manabase-locks') ?? []), forCombo, onProgress: (t) => { if (id === runId) $('swapStatus').textContent = `${t}…`; } }, getPool());
     if (id !== runId) return;
     swapList = found;
     $('swapStatus').textContent = '';

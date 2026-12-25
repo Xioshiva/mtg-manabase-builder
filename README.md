@@ -59,7 +59,7 @@ The **Tune** page (http://localhost:5173/tune.html) works on the deck that is op
 - **Add a land by name** offers every land legal in the format for the deck's colors, one-color and utility lands included, with its price.
 - **Better, Worse or Too close to call** compares what you have now with your own list, or with any version you pick. Both play the same shuffled games. A difference under twice its error counts as too close to call.
 - **Combo** and **Land budget** are the same settings as on the Build page and move along with every change.
-- **Find swaps** tries every single swap of one land for another and lists the ones that clearly help, within your budget. When you are over the budget it lists the swaps that save real money for the least loss. It doesn't take out lands that do more than make mana. Analyze on the Build page searches deeper: it also tries pairs of swaps.
+- **Find swaps** tries every single swap of one land for another and lists the ones that clearly help, within your budget. When you are over the budget it lists the swaps that save real money for the least loss. It doesn't take out lands you locked on the Build page, or lands that do more than make mana. Analyze on the Build page searches deeper: it also tries pairs of swaps.
 - **Keep this version** remembers the lands so you can compare or reopen them. Versions stay in this browser until you change the deck on the Build page or open another one.
 - **Use in my deck** writes the lands to the deck on the Build page.
 - To try more or fewer lands, open **Spells** and change those too. While the deck is short of cards, the empty slots are played as a blank two-mana spell, so the deck keeps its size.

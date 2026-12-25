@@ -114,11 +114,12 @@ export function verdict(a, b) {
 // [{ from, to, gain, clear, cost, shown }], with indexes into tuner.cards. cost is the change in
 // price, shown the change in the headline number. Lands that do more than make mana are never swapped out, and lands with a drawback the
 // simulator doesn't play are never swapped in.
+// locked: cardKeys of lands that must stay.
 // limit, prices, owned: only swaps that fit the budget. Over the budget already, only swaps that
 // save real money, however they score.
 // combo with forCombo: judge by the combo instead of the curve.
 export async function suggestSwaps(tuner, counts, opts, sim) {
-  const { play = 'both', combo = '', turns = 8, forCombo = false, prices = null, limit = null, owned = null,
+  const { play = 'both', combo = '', turns = 8, forCombo = false, prices = null, limit = null, owned = null, locked = new Set(),
     games = 10000, quickGames = 400, pool = 16, confirm = 10, show = 5, onProgress = () => {} } = opts;
   const { format, colors } = tuner;
   const cards = withCounts(tuner, counts);
@@ -135,7 +136,7 @@ export async function suggestSwaps(tuner, counts, opts, sim) {
   const over = limit === null ? 0 : now - limit;
   let swaps = [];
   cards.forEach((d, from) => {
-    if (!d.land || !counts[from] || d.land.utility) return;
+    if (!d.land || !counts[from] || d.land.utility || locked.has(cardKey(d.name)) || locked.has(cardKey(d.frontName || d.name))) return;
     for (const to of into) {
       if (to === from || !room(to)) continue;
       if (limit !== null && priceOf(cards[to], prices) === null) continue;
