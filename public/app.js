@@ -318,7 +318,7 @@ async function importLink() {
   $('importLink').disabled = true;
   importStatus(`Importing from ${known.site}…`);
   try {
-    const res = await fetch(`/api/deck?url=${encodeURIComponent(link)}`).catch(() => { throw new Error('the app isn\'t answering; is its black window still open?'); });
+    const res = await fetch(`/api/deck?url=${encodeURIComponent(link)}`).catch(() => { throw new Error(location.protocol === 'https:' ? 'the site isn\'t answering; check your internet connection' : 'the app isn\'t answering; is its black window still open?'); });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.error || `server returned ${res.status}`);
     if (body.format && FORMATS[body.format]) $('format').value = body.format;

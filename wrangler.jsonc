@@ -1,0 +1,14 @@
+// Cloudflare settings for the online version: the files in public/ are served as they are,
+// and only /api/ runs worker.js. The local version (server.js) doesn't use this file.
+{
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  "name": "mtg-manabase-builder",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  }
+}

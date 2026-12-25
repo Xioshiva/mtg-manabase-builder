@@ -27,6 +27,15 @@ Your browser fetches card data from Scryfall and caches it locally.
 
 The strip at the top of both pages is your manabase drawn with its own art: each land is as wide as its share of your lands, and it changes as you do. The pages follow your system's light or dark setting. Their fonts (Grenze and Alegreya Sans, both under the SIL Open Font License) are in `public/fonts`, so nothing but card data, card images and the mana symbols (all from Scryfall) comes from the network.
 
+### Put it online
+
+The app also runs on Cloudflare's free plan. Cloudflare only sends the pages and fetches deck links (`worker.js`); the simulations run in the visitor's browser, on their own computer or phone. Saved decks stay in the browser they were saved in, so the online and local versions don't share them.
+
+1. In the [Cloudflare dashboard](https://dash.cloudflare.com/?to=/:account/workers-and-pages), choose Create application, then GitHub, and pick this repository.
+2. Keep the project name `mtg-manabase-builder` (it has to match `wrangler.jsonc`), leave the build command empty, and choose Save and Deploy.
+
+After that, every change merged into `main` is published by itself. Requests for the pages are free and unlimited. Deck link imports count toward the free plan's 100,000 requests a day. To try the online version on your own computer, run `npx wrangler dev`.
+
 ### Open it at http://manabuilder
 
 To open the app by name instead of localhost:5173, set the name up once:
@@ -39,7 +48,7 @@ This adds the line `127.0.0.1 manabuilder` to your computer's hosts file, which 
 
 After that, `node server.js` also answers on the standard web port (80), so http://manabuilder opens the app on this computer (restart the server if it was running). Type it with `http://` the first time, because a single word in the address bar searches the web. If another program uses port 80, or the port needs root as it does on Linux, the server says so and the app is at http://manabuilder:5173. Saved decks are kept per address, so decks saved at localhost:5173 don't show up at http://manabuilder. `node scripts/hostname.js remove` takes the name out again.
 
-To load a deck, paste the list (Arena or MTGO export) in the Text tab, or paste a link to a public Moxfield deck or an MTGTop8 deck and click Import. Moxfield currently refuses this app (error 403), so its decks usually have to be pasted: use Export, then Copy for MTGA. The page says so under the Import button and opens the box for it. Neither site lets web pages fetch decks directly, so the local server fetches the deck for the page. That's why you open the app through `node server.js` instead of opening the HTML file. If a site refuses the request, export the list from it and paste it instead.
+To load a deck, paste the list (Arena or MTGO export) in the Text tab, or paste a link to a public Moxfield deck or an MTGTop8 deck and click Import. Moxfield currently refuses this app (error 403), so its decks usually have to be pasted: use Export, then Copy for MTGA. The page says so under the Import button and opens the box for it. Neither site lets web pages fetch decks directly, so the local server (or, online, a small Cloudflare function) fetches the deck for the page. That's why you open the app through `node server.js` instead of opening the HTML file. If a site refuses the request, export the list from it and paste it instead.
 
 ### Editing and saving a deck
 
@@ -239,8 +248,8 @@ public/lib/decklist.js   parse, edit and write decklists
 public/lib/deckstore.js  saved decks (browser storage)
 public/lib/lands.js      the legal lands worth offering for a deck's colors
 public/lib/scryfall.js   Scryfall API (collection lookup, legal land search)
-public/lib/moxfield.js   Moxfield deck import (fetched through server.js)
-public/lib/mtgtop8.js    MTGTop8 deck import (fetched through server.js)
+public/lib/moxfield.js   Moxfield deck import (fetched through server.js or worker.js)
+public/lib/mtgtop8.js    MTGTop8 deck import (fetched through server.js or worker.js)
 public/lib/importers.js  picks the importer for a deck link
 public/lib/cards.js      Scryfall card -> land / spell model
 public/lib/mana.js       mana costs and payment
@@ -258,6 +267,8 @@ public/shared.js         card data, prices and simulation threads for both pages
 public/editor.js         the card view of the deck (+/−, locks, dual lands)
 public/sim-worker.js     one simulation thread for the web page
 cli.js, server.js        command line tool and static server
+worker.js                deck link import for the online version
+wrangler.jsonc           Cloudflare settings for the online version
 node-pool.js             simulation threads for the command line
 static-file.js           maps page addresses to files for server.js
 hostname.js              the manabuilder name in the hosts file (scripts/hostname.js adds it)

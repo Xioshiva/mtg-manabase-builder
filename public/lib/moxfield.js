@@ -1,5 +1,5 @@
 // Moxfield import. Moxfield's API doesn't allow browser requests from other sites,
-// so the page asks the local server (server.js, /api/deck?url=) to fetch it.
+// so the page asks its server (server.js, or worker.js online; /api/deck?url=) to fetch it.
 const API = 'https://api2.moxfield.com';
 
 // Accepts a deck URL (https://moxfield.com/decks/<id>) or a bare deck id.

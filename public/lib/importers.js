@@ -27,3 +27,14 @@ export async function importDeckLink(input, opts) {
   if (!link) throw new Error('Not a Moxfield or MTGTop8 deck link');
   return { site: link.site, ...(await link.fetch(opts)) };
 }
+
+// The answer to /api/deck?url=<link>, for server.js and worker.js: { status, body }. Only deck
+// links are fetched, and only from their own site, so this can't be used to reach other addresses.
+export async function deckApi(link, opts) {
+  if (!recognizeDeckLink(link)) return { status: 400, body: { error: 'Not a Moxfield or MTGTop8 deck link' } };
+  try {
+    return { status: 200, body: await importDeckLink(link, opts) };
+  } catch (err) {
+    return { status: 502, body: { error: err.message } };
+  }
+}

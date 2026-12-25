@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { staticFile } from './static-file.js';
-import { importDeckLink, recognizeDeckLink } from './public/lib/importers.js';
+import { deckApi } from './public/lib/importers.js';
 import { NAME, nameIsSetUp } from './hostname.js';
 
 const root = join(fileURLToPath(new URL('.', import.meta.url)), 'public');
@@ -17,15 +17,8 @@ const app = async (req, res) => {
   const url = new URL(req.url, 'http://x');
   if (url.pathname === '/api/deck') {
     // Fetches a Moxfield or MTGTop8 deck for the page (those sites block browser requests).
-    const link = url.searchParams.get('url') || '';
-    res.setHeader('Content-Type', 'application/json');
-    if (!recognizeDeckLink(link)) { res.writeHead(400).end(JSON.stringify({ error: 'Not a Moxfield or MTGTop8 deck link' })); return; }
-    try {
-      const deck = await importDeckLink(link);
-      res.writeHead(200).end(JSON.stringify(deck));
-    } catch (err) {
-      res.writeHead(502).end(JSON.stringify({ error: err.message }));
-    }
+    const { status, body } = await deckApi(url.searchParams.get('url'));
+    res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
     return;
   }
   const file = staticFile(root, url.pathname);
