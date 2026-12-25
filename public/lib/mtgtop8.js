@@ -1,5 +1,5 @@
 // MTGTop8 import. Like Moxfield, MTGTop8 doesn't let other sites fetch from the
-// browser, so the local server fetches the deck's MTGO text export.
+// browser, so the page's server fetches the deck's MTGO text export.
 import { parseDecklist, formatDecklist } from './decklist.js';
 import { FORMATS } from './formats.js';
 
