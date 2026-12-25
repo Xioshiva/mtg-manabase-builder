@@ -7,6 +7,7 @@ import { fillerSpell, isOfferable, pairedGain, pickCandidates, pickOnBudget } fr
 import { createBudget, priceOf } from './budget.js';
 import { deckSlots, landsWanted, score } from './sim.js';
 import { parseCombos, resolveCombos } from './combo.js';
+import { isKeeper } from './cards.js';
 import { cardKey, changeCount } from './decklist.js';
 
 const sum = (xs) => xs.reduce((a, b) => a + b, 0);
@@ -112,7 +113,7 @@ export function verdict(a, b) {
 
 // The best single swaps of one land for another, best first:
 // [{ from, to, gain, clear, cost, shown }], with indexes into tuner.cards. cost is the change in
-// price, shown the change in the headline number. Lands that do more than make mana are never swapped out, and lands with a drawback the
+// price, shown the change in the headline number. Surveil lands and lands that do more than make mana are never swapped out, and lands with a drawback the
 // simulator doesn't play are never swapped in.
 // locked: cardKeys of lands that must stay.
 // limit, prices, owned: only swaps that fit the budget. Over the budget already, only swaps that
@@ -136,7 +137,7 @@ export async function suggestSwaps(tuner, counts, opts, sim) {
   const over = limit === null ? 0 : now - limit;
   let swaps = [];
   cards.forEach((d, from) => {
-    if (!d.land || !counts[from] || d.land.utility || locked.has(cardKey(d.name)) || locked.has(cardKey(d.frontName || d.name))) return;
+    if (!d.land || !counts[from] || isKeeper(d.land) || locked.has(cardKey(d.name)) || locked.has(cardKey(d.frontName || d.name))) return;
     for (const to of into) {
       if (to === from || !room(to)) continue;
       if (limit !== null && priceOf(cards[to], prices) === null) continue;

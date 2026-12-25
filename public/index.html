@@ -27,9 +27,10 @@
         <div class="import">
           <label for="deckLink">Import a deck</label>
           <div class="row">
-            <input id="deckLink" type="url" autocomplete="off" spellcheck="false" placeholder="Moxfield or MTGTop8 link…" title="A public Moxfield or MTGTop8 deck">
+            <input id="deckLink" type="url" autocomplete="off" spellcheck="false" placeholder="MTGTop8 or Moxfield link…" title="A public Moxfield or MTGTop8 deck">
             <button id="importLink" class="secondary">Import</button>
           </div>
+          <p id="importStatus" class="hint import-status" role="status"></p>
         </div>
         <div class="saved">
           <label for="savedDecks">Saved decks</label>
@@ -102,7 +103,7 @@
           <select id="currency" aria-label="Currency"><option value="eur">€</option><option value="usd">$</option></select></span>
         </label>
         <label class="check wide"><input id="optimize" type="checkbox" checked> Search for a better manabase</label>
-        <label class="check wide"><input id="keepUtility" type="checkbox" checked> Keep lands that do more than make mana</label>
+        <label class="check wide"><input id="keepUtility" type="checkbox" checked> Keep surveil lands and lands that do more than make mana</label>
         <label class="check wide"><input id="owned" type="checkbox"> I own the lands in my list</label>
       </div>
       <p id="budgetHint" class="hint budget-hint">The budget covers the whole suggested manabase, or only new lands if you own yours. Prices are Scryfall's cheapest printings; basics are free.</p>

@@ -1,11 +1,11 @@
 // Moxfield import. Moxfield's API doesn't allow browser requests from other sites,
-// so the page asks the local server (server.js, /api/moxfield/<id>) to fetch it.
+// so the page asks the local server (server.js, /api/deck?url=) to fetch it.
 const API = 'https://api2.moxfield.com';
 
 // Accepts a deck URL (https://moxfield.com/decks/<id>) or a bare deck id.
 export function moxfieldId(input) {
   const s = (input || '').trim();
-  const m = s.match(/moxfield\.com\/decks\/([A-Za-z0-9_-]+)/);
+  const m = s.match(/moxfield\.com\/decks\/([A-Za-z0-9_-]+)/i);
   if (m) return m[1];
   return /^[A-Za-z0-9_-]{6,}$/.test(s) ? s : null;
 }
@@ -49,6 +49,6 @@ export async function fetchMoxfieldDeck(id, { fetchImpl = globalThis.fetch } = {
     lastStatus = res.status;
     if (res.status === 404) break;
   }
-  const why = lastStatus === 404 ? 'deck not found (is it public?)' : `Moxfield returned ${lastStatus}`;
+  const why = lastStatus === 404 ? 'deck not found (is it public?)' : lastStatus === 403 ? "Moxfield doesn't let this app read decks" : `Moxfield returned ${lastStatus}`;
   throw new Error(why);
 }

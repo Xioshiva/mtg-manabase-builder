@@ -1,5 +1,5 @@
 // Ties everything together: card data + parsed list -> recommendation + simulations.
-import { normalizeCard, basicLandDef, isBasicName, BASIC_BY_COLOR, describeEffect, describeTutor, landSummary, landColors } from './cards.js';
+import { normalizeCard, basicLandDef, isBasicName, BASIC_BY_COLOR, describeEffect, describeTutor, landSummary, landColors, isKeeper } from './cards.js';
 import { COLOR_ORDER, COLOR_BITS, colorsToMask } from './mana.js';
 import { colorDemand } from './sim.js';
 import { inlineSimulator } from './pool.js';
@@ -107,7 +107,7 @@ export function lockedLandIndexes(cards, names) {
 // 'build' throws the lands away and starts from basics at the recommended count.
 // candidateCards: extra Scryfall land cards the optimizer may use.
 // keepUtility: in 'analyze' mode, lands that do more than make mana (creature lands,
-// card draw, graveyard hate, ...) stay as they are, since the simulator can't value that.
+// card draw, graveyard hate, ...) and surveil lands stay as they are, since the simulator can't value that.
 // lockedLands: names of lands the user locked; they keep their decklist counts in both
 // modes and the search never swaps them.
 // combo: { text, turns, optimize }: also simulate how fast the deck completes a combo (see
@@ -181,7 +181,7 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
   const setBudget = () => {
     const lockedCost = (b) => b.spend(cards.map((d) => (d.locked ? d.count : 0)));
     budget = createBudget(cards, { ...budgetOpts, owned });
-    // Lands that do more than make mana are only kept if the budget can hold them.
+    // Those lands are only kept if the budget can hold them.
     const dropped = [];
     while (lockedCost(budget) > budget.max && kept.length) {
       const last = (d) => budget.last(cards.indexOf(d), d.count);
@@ -278,7 +278,7 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
   }
 
   if (keepUtility && mode !== 'build') {
-    for (const d of cards) if (d.land && d.land.utility && d.count > 0 && !d.locked) { d.locked = true; kept.push(d.name); }
+    for (const d of cards) if (d.land && isKeeper(d.land) && d.count > 0 && !d.locked) { d.locked = true; kept.push(d.name); }
   }
   if (budgetOpts) {
     if (!budget) setBudget();

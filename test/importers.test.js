@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseMtgtop8Url, fetchMtgtop8Deck } from '../public/lib/mtgtop8.js';
-import { recognizeDeckLink } from '../public/lib/importers.js';
+import { recognizeDeckLink, linkProblem } from '../public/lib/importers.js';
 import { parseDecklist, cardKey, indexCards } from '../public/lib/decklist.js';
 
 // Shape of a real MTGTop8 MTGO export (no "Deck" header, "Sideboard" line before the sideboard).
@@ -18,6 +18,13 @@ test('routes links to the right importer', () => {
   assert.equal(recognizeDeckLink('https://www.mtgtop8.com/event?e=92141&d=899834&f=ST').site, 'MTGTop8');
   assert.equal(recognizeDeckLink('https://moxfield.com/decks/AbC123xyz').site, 'Moxfield');
   assert.equal(recognizeDeckLink('https://archidekt.com/decks/1'), null);
+});
+
+test('says what is wrong with a link it cannot import', () => {
+  for (const [link, why] of [['', /first/], ['https://www.mtgtop8.com/event?e=92058&f=ST', /whole event/], ['https://moxfield.com/users/me', /isn't for a deck/], ['https://archidekt.com/decks/1', /paste the list/]]) {
+    assert.equal(recognizeDeckLink(link), null, link);
+    assert.match(linkProblem(link), why);
+  }
 });
 
 test('fetches the MTGO export and parses it as a decklist', async () => {

@@ -116,7 +116,7 @@ if (r.budget) {
   const value = (s) => pct(s.combo ? s.combo.turns.at(-1).win : s.castOnCurve).trim();
   console.log(u ? `${u.yours ? 'Your own lands stay ahead' : 'With no limit'}: ${m(u.cost)} for ${value(u.got)} instead of ${value(u.had)}${u.got.combo ? ' (combo done by the last turn)' : ' castable on curve'}: ${u.lands.map((l) => `${l.count} ${l.name}`).join(', ')}` : 'More money would not clearly help.');
 }
-if (r.suggested?.kept.length) console.log(`  kept as they are (they do more than make mana; --swap-utility lets the search replace them): ${r.suggested.kept.join(', ')}`);
+if (r.suggested?.kept.length) console.log(`  kept as they are (they surveil or do more than make mana; --swap-utility lets the search replace them): ${r.suggested.kept.join(', ')}`);
 const main = r.suggested || r.current;
 console.log(`\n${main.sim.games} games per manabase; ± is the 95% margin of error.`);
 console.log('\nOn-curve castability (when held on its turn):');
