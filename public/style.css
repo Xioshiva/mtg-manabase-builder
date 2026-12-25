@@ -113,12 +113,16 @@ button.small[aria-pressed="true"] { background: var(--accent); color: var(--on-a
 @keyframes working { from { background-position: -70% 0; } to { background-position: 170% 0; } }
 .tune-link { justify-self: center; padding: 4px 8px; }
 
-/* Mana symbols: the letter stays for screen readers */
-.pip { display: inline-block; position: relative; width: 20px; height: 20px; margin-right: 3px; border-radius: 50%; background: var(--C); font-size: 0; overflow: hidden; vertical-align: -4px; }
+/* Mana symbols: Magic's own, from Scryfall, on top of simple drawn ones that show if those can't
+   load. The letter stays for screen readers. */
+.pip { --s: url(https://svgs.scryfall.io/card-symbols/C.svg); display: inline-block; position: relative; width: 20px; height: 20px; margin-right: 3px; border-radius: 50%; background: var(--C); font-size: 0; overflow: hidden; vertical-align: -4px; }
 .pip::before { content: ''; position: absolute; inset: 14%; background: var(--glyph); -webkit-mask: var(--g, var(--gem)) center / contain no-repeat; mask: var(--g, var(--gem)) center / contain no-repeat; }
-.pip.W { background: var(--W); --g: var(--sun); } .pip.U { background: var(--U); --g: var(--drop); } .pip.B { background: var(--B); --g: var(--skull); }
-.pip.R { background: var(--R); --g: var(--flame); } .pip.G { background: var(--G); --g: var(--tree); }
-.slice .pip { background: none; }
+.pip::after { content: ''; position: absolute; inset: 0; background: var(--s) center / 100% 100% no-repeat; }
+.pip.W { background: var(--W); --g: var(--sun); --s: url(https://svgs.scryfall.io/card-symbols/W.svg); }
+.pip.U { background: var(--U); --g: var(--drop); --s: url(https://svgs.scryfall.io/card-symbols/U.svg); }
+.pip.B { background: var(--B); --g: var(--skull); --s: url(https://svgs.scryfall.io/card-symbols/B.svg); }
+.pip.R { background: var(--R); --g: var(--flame); --s: url(https://svgs.scryfall.io/card-symbols/R.svg); }
+.pip.G { background: var(--G); --g: var(--tree); --s: url(https://svgs.scryfall.io/card-symbols/G.svg); }
 
 /* The deck */
 .sources-in { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px 24px; padding-bottom: 20px; margin-bottom: 20px; border-bottom: 1px solid var(--border); }
