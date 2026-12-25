@@ -4,7 +4,8 @@ import { COLOR_ORDER, COLOR_BITS, colorsToMask } from './mana.js';
 import { colorDemand } from './sim.js';
 import { inlineSimulator } from './pool.js';
 import { deckStats, recommendLandCount, sourcesNeeded, countSources, splitBasics, ensureBasics } from './recommend.js';
-import { optimizeLands, landCountSweep, pickCandidates, pairedGain } from './optimize.js';
+import { optimizeLands, landCountSweep, pickCandidates, pickOnBudget, isOfferable, pairedGain } from './optimize.js';
+import { createBudget, fillWithin, cutToFit, priceOf, formatMoney } from './budget.js';
 import { cardKey } from './decklist.js';
 import { parseCombos, resolveCombos } from './combo.js';
 
@@ -69,13 +70,13 @@ export function deckColors(cards) {
   return COLOR_ORDER.filter((c) => demand[c] > 0);
 }
 
-function landRows(cards) {
+function landRows(cards, prices = null) {
   return cards
     .filter((d) => d.land && d.count > 0)
     .map((d) => {
       const m = landColors(d.land, { restricted: true });
       const colors = [...COLOR_ORDER, 'C'].filter((c) => m & COLOR_BITS[c]).join('');
-      return { name: d.name, count: d.count, colors, how: landSummary(d.land), notes: d.notes };
+      return { name: d.name, count: d.count, colors, how: landSummary(d.land), notes: d.notes, ...(prices ? { price: priceOf(d, prices) } : {}) };
     })
     .sort((a, b) => b.count - a.count);
 }
@@ -112,8 +113,11 @@ export function lockedLandIndexes(cards, names) {
 // combo: { text, turns, optimize }: also simulate how fast the deck completes a combo (see
 // combo.js for the text), over that many turns. With optimize (the default) the search looks for
 // the lands that complete it earliest and most often, instead of the best curve.
+// budget: { limit, prices, currency, owned }: the most the lands may cost, with prices from
+// scryfall.js ({ cardKey(name): price }). Every suggested manabase fits in it. With owned, the
+// copies already in the deck are free and only new ones count.
 // sim: where the simulations run (see pool.js); by default on this thread.
-export async function runAnalysis({ model, mode = 'analyze', candidateCards = [], games = 4000, play = 'both', optimize = true, keepUtility = true, lockedLands = [], landCount: landOverride, combo = null, onProgress = () => {}, sim = inlineSimulator }) {
+export async function runAnalysis({ model, mode = 'analyze', candidateCards = [], games = 4000, play = 'both', optimize = true, keepUtility = true, lockedLands = [], landCount: landOverride, combo = null, budget: budgetOpts = null, onProgress = () => {}, sim = inlineSimulator }) {
   const curveOpts = { play };
   const comboRead = combo?.text?.trim() ? resolveCombos(parseCombos(combo.text), model.cards) : null;
   const comboOpts = comboRead?.lines.length ? { play, turns: combo.turns ?? 8, combo: { lines: comboRead.lines } } : null;
@@ -138,9 +142,12 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
   for (const sc of candidateCards) {
     if (known.has(sc.name)) continue;
     const def = normalizeCard(sc, 0);
-    if (def.land) { cards.push(def); known.add(def.name); }
+    if (def.land && isOfferable(def.land, format)) { cards.push(def); known.add(def.name); }
   }
   ensureBasics(cards, colors);
+
+  // A land the search wouldn't offer stays at the number of copies the deck plays.
+  for (const d of cards) if (d.land) d.maxCount = d.land.isBasic ? Infinity : isOfferable(d.land, format) ? format.maxCopies : Math.min(d.count, format.maxCopies);
 
   const currentLands = cards.reduce((a, d) => a + (d.land ? d.count : 0), 0);
   let landCount = landOverride || (mode === 'build' || currentLands === 0 ? rec.count : currentLands);
@@ -150,7 +157,7 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
   const userCards = cards.map((d) => ({ ...d })); // same card order as the suggestion, so both play the same games
   if (currentLands > 0) {
     onProgress({ stage: 'Simulating your manabase' });
-    current = { lands: landRows(userCards), sources: countSources(userCards), sim: await simulateOne(userCards) };
+    current = { lands: landRows(userCards, budgetOpts?.prices), sources: countSources(userCards), sim: await simulateOne(userCards) };
     if (comboOpts) {
       onProgress({ stage: 'Playing for the combo' });
       current.combo = (await sim.simulateMany({ cards: userCards, format }, [null], { ...comboOpts, games: Math.max(games, 4000) }))[0].combo;
@@ -165,6 +172,39 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
   const freeDemand = { ...demand };
   for (const c of COLOR_ORDER) if (!freeBasic(c)) freeDemand[c] = 0;
 
+  // With a budget, `budget` prices any list of land counts (same card order as `cards`).
+  const countsOf = (list) => list.map((d) => d.count);
+  const ownCounts = countsOf(cards);
+  const owned = budgetOpts?.owned ? ownCounts : null;
+  const money = (cents) => formatMoney(cents / 100, budgetOpts.currency);
+  let budget = null;
+  const setBudget = () => {
+    const lockedCost = (b) => b.spend(cards.map((d) => (d.locked ? d.count : 0)));
+    budget = createBudget(cards, { ...budgetOpts, owned });
+    // Lands that do more than make mana are only kept if the budget can hold them.
+    const dropped = [];
+    while (lockedCost(budget) > budget.max && kept.length) {
+      const last = (d) => budget.last(cards.indexOf(d), d.count);
+      const d = cards.filter((x) => kept.includes(x.name)).sort((x, y) => last(y) - last(x))[0];
+      d.locked = false;
+      kept.splice(kept.indexOf(d.name), 1);
+      dropped.push(d.name);
+      budget = createBudget(cards, { ...budgetOpts, owned });
+    }
+    if (dropped.length) notes.push(`Not kept, to stay within the budget: ${dropped.join(', ')}.`);
+    const least = lockedCost(budget);
+    if (least > budget.max) notes.push(`Your locked lands alone cost ${money(least)}, more than the budget. The rest of the lands add nothing to that.`);
+    budget.raiseTo(least);
+  };
+  const landOrder = (list) => pickOnBudget(list, colors, list.length, budget, landCount, format.maxCopies);
+  // Swaps the most expensive copies for cheaper duals and basics until the lands fit the budget.
+  const fitToBudget = (list) => {
+    const out = cutToFit(list, budget);
+    const filled = fillWithin(list, landOrder(list), out.length, budget);
+    const basics = splitBasics(list, out.length - filled, need.need, freeDemand);
+    for (const c of Object.keys(basics)) list.find((d) => d.basicColor === c && !d.locked).count += basics[c];
+  };
+
   // Throws the unlocked lands away: the best-looking duals (up to a full set each), then basics.
   // Locked nonbasics count toward the dual cap, and all locked lands toward the land count.
   const fromScratch = (list) => {
@@ -175,10 +215,11 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
     for (const d of list) if (d.land && !d.locked) d.count = 0;
     if (colors.length > 1) {
       const cap = Math.floor(landCount * (colors.length === 2 ? 0.5 : 0.7));
-      for (const i of pickCandidates(list, colors, 12 + list.filter((d) => d.locked).length)) {
+      if (budget) picked = fillWithin(list, landOrder(list), Math.max(0, Math.min(cap - nonbasic, landCount - held)), budget);
+      else for (const i of pickCandidates(list, colors, 12 + list.filter((d) => d.locked).length)) {
         if (list[i].locked) continue;
-        const n = Math.min(format.maxCopies, cap - nonbasic, landCount - held - picked);
-        if (n <= 0) break;
+        const n = Math.min(list[i].maxCount, cap - nonbasic, landCount - held - picked);
+        if (cap - nonbasic <= 0 || landCount - held - picked <= 0) break;
         list[i].count = n;
         nonbasic += n;
         picked += n;
@@ -189,6 +230,8 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
   };
 
   // Starting point for the search.
+  const kept = []; // utility lands the user didn't lock themselves
+  if (budgetOpts && (mode === 'build' || currentLands === 0)) setBudget();
   if (mode === 'build' || currentLands === 0) {
     fromScratch(cards);
   } else if (landOverride && landOverride !== currentLands) {
@@ -214,7 +257,7 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
       return d.land && !d.locked && (own.get(d.name) > 0 || rank.has(i) || (d.basicColor && colors.includes(d.basicColor)));
     });
     usable.sort((a, b) => (own.get(cards[b].name) || 0) - (own.get(cards[a].name) || 0) || (rank.get(a) ?? 1e9) - (rank.get(b) ?? 1e9));
-    const cap = (d) => (d.land.isBasic ? Infinity : format.maxCopies);
+    const cap = (d) => d.maxCount;
     while (off > 0) {
       const i = usable.find((j) => cards[j].count < cap(cards[j]));
       if (i === undefined) break;
@@ -234,10 +277,17 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
     }
   }
 
-  // Utility lands the user didn't lock themselves.
-  const kept = [];
   if (keepUtility && mode !== 'build') {
     for (const d of cards) if (d.land && d.land.utility && d.count > 0 && !d.locked) { d.locked = true; kept.push(d.name); }
+  }
+  if (budgetOpts) {
+    if (!budget) setBudget();
+    fitToBudget(cards);
+    if (landTotal() !== landCount) {
+      notes.push(`Only ${landTotal()} lands fit the budget around your locked lands, not ${landCount}.`);
+      landCount = landTotal();
+      need = sourcesNeeded(format, landCount, cards);
+    }
   }
   const locked = locks.map((i) => cards[i].name);
 
@@ -246,7 +296,7 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
     onProgress({ stage: 'Searching for a better manabase' });
     const base = { cards: userCards, format };
     const search = (list) => optimizeLands({ cards: list, format }, {
-      deckColors: colors, maxCopies: format.maxCopies, sim, simOpts,
+      deckColors: colors, maxCopies: format.maxCopies, sim, simOpts, budget,
       onProgress: (p) => onProgress({ stage: 'Searching for a better manabase', ...p }),
     });
     // The search climbs from where it starts and can stop short of the best lands, so with
@@ -269,10 +319,30 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
       if (gain > Math.max(0.002, 2 * se)) pick = 1;
     }
     cards = cards.map((d, i) => ({ ...d, count: found[pick][i] }));
-    suggested = { lands: landRows(cards), sources: countSources(cards), sim: forCombo ? (await check(curveOpts))[pick] : checked[pick], changes: landChanges(cards, userCards.map((d) => d.count)), rebuilt: pick === 1, kept, locked };
+    suggested = { lands: landRows(cards, budgetOpts?.prices), sources: countSources(cards), sim: forCombo ? (await check(curveOpts))[pick] : checked[pick], changes: landChanges(cards, userCards.map((d) => d.count)), rebuilt: pick === 1, kept, locked };
+    if (budget) {
+      // What the budget costs you: climb on from the suggestion with nothing to pay for.
+      onProgress({ stage: 'Checking what more money would buy' });
+      suggested.cost = budget.spend(found[pick]) / 100;
+      suggested.unpriced = cards.filter((d) => d.land && d.count && priceOf(d, budgetOpts.prices) === null).map((d) => d.name);
+      const free = createBudget(cards, { ...budgetOpts, limit: 1e6, owned });
+      const { cards: best } = await optimizeLands({ cards, format }, { deckColors: colors, maxCopies: format.maxCopies, sim, simOpts, budget: free, maxCandidates: 15 }); // the best 15 are enough for an estimate
+      const counts = countsOf(best);
+      const [had, ...rest] = await sim.simulateMany(base, [found[pick], counts, ownCounts], { ...simOpts, games: Math.max(games, 4000) });
+      // Your own lands can be the better expensive manabase, when they are as many.
+      const total = (c) => c.reduce((n, k, i) => n + (cards[i].land ? k : 0), 0);
+      const own = total(ownCounts) === landCount && pairedGain(rest[0], rest[1]).gain > 0;
+      const [got, top] = own ? [rest[1], ownCounts] : [rest[0], counts];
+      const { gain, se } = pairedGain(had, got);
+      if (gain > Math.max(0.002, 2 * se)) {
+        suggested.unlimited = { cost: free.spend(top) / 100, lands: landRows(cards.map((d, i) => ({ ...d, count: top[i] })), budgetOpts.prices), yours: own, had, got };
+      }
+    }
     if (comboOpts) suggested.combo = (forCombo ? checked : await check(comboOpts))[pick].combo;
   }
 
+  // What the deck's own lands are worth, owned or not. Lands without a price add nothing.
+  const costOf = (counts) => cards.reduce((sum, d, i) => sum + (d.land ? Math.round((priceOf(d, budgetOpts.prices) ?? 0) * 100) * counts[i] : 0), 0) / 100;
   onProgress({ stage: 'Comparing land counts' });
   const sweep = await landCountSweep({ cards, format }, [-2, -1, 0, 1, 2], { games: Math.min(games, 3000), sim, simOpts: curveOpts, comboOpts });
 
@@ -289,6 +359,7 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
     current,
     suggested,
     sweep,
+    budget: budgetOpts ? { limit: budgetOpts.limit, currency: budgetOpts.currency ?? 'eur', owned: !!owned, currentCost: current ? costOf(ownCounts) : 0, currentUnpriced: cards.filter((d, i) => d.land && ownCounts[i] && priceOf(d, budgetOpts.prices) === null).map((d) => d.name) } : null,
     combo: comboRead ? { pieces: comboRead.pieces, problems: comboRead.problems, turns: comboOpts?.turns, optimized: forCombo && optimize } : null,
   };
 }

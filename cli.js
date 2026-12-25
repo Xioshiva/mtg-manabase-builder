@@ -4,12 +4,16 @@
 //   [--threads N] [--combo "Card A + Card B / Card C"] [--turns 8] [--for combo|curve]
 // --combo (repeatable) also reports how fast the deck completes that combo, and searches for the
 // lands that complete it soonest unless you add --for curve. See public/lib/combo.js for the format.
+// --budget 50 finds the best lands that cost at most that, with Scryfall's prices for the cheapest
+// printing. Add --currency usd for dollars (euros otherwise) and --owned if you have the deck's lands.
 // --threads sets how many CPU threads run simulations (default: all of them, at most 64).
 // --cards reads Scryfall card JSON from a file instead of the network (lands in it that
 // aren't in the deck are offered to the optimizer).
 import { readFileSync } from 'node:fs';
 import { parseDecklist, cardKey, indexCards } from './public/lib/decklist.js';
-import { fetchCollection, searchLands } from './public/lib/scryfall.js';
+import { fetchCollection, searchLands, landPrices, fetchPrices } from './public/lib/scryfall.js';
+import { parseBudget, formatMoney, CURRENCIES } from './public/lib/budget.js';
+import { landOptions } from './public/lib/lands.js';
 import { buildModel, runAnalysis, deckColors, commandersOf } from './public/lib/analysis.js';
 import { getFormat } from './public/lib/formats.js';
 import { recognizeDeckLink, importDeckLink } from './public/lib/importers.js';
@@ -17,7 +21,7 @@ import { createNodeSimulator, parseThreads } from './node-pool.js';
 
 const args = process.argv.slice(2);
 const opt = (name, def) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : def; };
-const file = args.find((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--') && !['--no-optimize'].includes(args[i - 1])));
+const file = args.find((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--') && !['--no-optimize', '--swap-utility', '--owned'].includes(args[i - 1])));
 if (!file) { console.error('Usage: node cli.js deck.txt [--format standard] [--mode analyze|build] [--games 5000]'); process.exit(1); }
 
 let deckText, imported = null;
@@ -42,12 +46,26 @@ if (cardFile) {
 }
 const built = buildModel(parsed, cards, format);
 const optimize = !args.includes('--no-optimize');
+const currency = opt('--currency', 'eur').toLowerCase();
+if (!CURRENCIES[currency]) { console.error('--currency is eur or usd'); process.exit(1); }
+let limit = null;
+try { limit = parseBudget(opt('--budget')); } catch (err) { console.error(err.message); process.exit(1); }
+if (args.includes('--budget') && limit === null) { console.error('--budget needs an amount, such as --budget 25'); process.exit(1); }
+if (limit !== null && cardFile) { console.error('--budget needs prices from Scryfall, so it cannot be used with --cards'); process.exit(1); }
+if (limit !== null && !optimize) { console.error('--budget needs the search, so it cannot be used with --no-optimize'); process.exit(1); }
+let prices = {};
 if (optimize && !cardFile) {
   const colors = deckColors(built.model.cards);
   if (colors.length > 1) {
     process.stderr.write('Looking up legal dual lands…\n');
-    candidateCards = await searchLands(colors, format.legalityKey);
+    const legal = await searchLands(colors, format.legalityKey, { currency: limit === null ? null : currency });
+    if (limit !== null) prices = landPrices(legal, currency);
+    candidateCards = landOptions(legal, colors, format).map((o) => o.card);
   }
+}
+if (limit !== null) {
+  const missing = built.model.cards.filter((d) => d.land && !d.land.isBasic && !(cardKey(d.name) in prices)).map((d) => d.name);
+  if (missing.length) Object.assign(prices, await fetchPrices(missing, currency));
 }
 const comboText = args.flatMap((a, i) => (a === '--combo' && args[i + 1] ? [args[i + 1]] : [])).join('\n');
 const threads = parseThreads(opt('--threads'));
@@ -59,6 +77,7 @@ try {
     model: built.model, mode: opt('--mode', 'analyze'), candidateCards, optimize, keepUtility: !args.includes('--swap-utility'),
     games: Number(opt('--games', 10000)), play: opt('--play', 'both'), landCount: Number(opt('--lands', 0)) || undefined, sim,
     combo: comboText ? { text: comboText, turns: Number(opt('--turns', 8)), optimize: opt('--for', 'combo') !== 'curve' } : null,
+    budget: limit === null ? null : { limit, prices, currency, owned: args.includes('--owned') },
     onProgress: (p) => process.stderr.write(`\r${p.stage}${p.iter ? ` (step ${p.iter})` : ''}…          `),
   });
 } finally {
@@ -75,7 +94,7 @@ for (const p of r.combo?.problems ?? []) console.log('! ' + p);
 const show = (title, x) => {
   if (!x) return;
   console.log(`\n${title}: ` + r.colors.map((c) => `${c} ${x.sources[c]}`).join(', ') + ' sources');
-  for (const l of x.lands) console.log(`  ${String(l.count).padStart(2)} ${l.name.padEnd(42)} ${l.colors.padEnd(5)} ${l.how}`);
+  for (const l of x.lands) console.log(`  ${String(l.count).padStart(2)} ${l.name.padEnd(42)} ${l.colors.padEnd(5)} ${l.how}${r.budget && l.price !== 0 ? ` · ${l.price === null ? 'no price' : formatMoney(l.price, currency) + ' each'}` : ''}`);
   const s = x.sim;
   const pm = (x) => `±${(x * 100).toFixed(1)}`;
   console.log(`  castable on curve ${pct(s.castOnCurve)} ${pm(s.castOnCurveMoe)} · colors OK given lands ${pct(s.colorConsistency)} ${pm(s.colorConsistencyMoe)} · 4th land T4 ${pct(s.turns[3].hitLandDrop)} ${pm(s.turns[3].hitLandDropMoe)}`);
@@ -87,6 +106,16 @@ const show = (title, x) => {
 };
 show('Your manabase', r.current);
 show('Suggested manabase', r.suggested);
+if (r.budget) {
+  const m = (x) => formatMoney(x, currency);
+  const none = [...new Set([...r.budget.currentUnpriced, ...r.suggested.unpriced])];
+  if (r.current) console.log(`\nYour lands cost ${m(r.budget.currentCost)}.`);
+  console.log(`The suggested lands cost ${m(r.suggested.cost)}${r.budget.owned ? ' on top of the lands you own' : ''} (budget ${m(limit)}).`);
+  if (none.length) console.log(`  No price found, not counted: ${none.join(', ')}`);
+  const u = r.suggested.unlimited;
+  const value = (s) => pct(s.combo ? s.combo.turns.at(-1).win : s.castOnCurve).trim();
+  console.log(u ? `${u.yours ? 'Your own lands stay ahead' : 'With no limit'}: ${m(u.cost)} for ${value(u.got)} instead of ${value(u.had)}${u.got.combo ? ' (combo done by the last turn)' : ' castable on curve'}: ${u.lands.map((l) => `${l.count} ${l.name}`).join(', ')}` : 'More money would not clearly help.');
+}
 if (r.suggested?.kept.length) console.log(`  kept as they are (they do more than make mana; --swap-utility lets the search replace them): ${r.suggested.kept.join(', ')}`);
 const main = r.suggested || r.current;
 console.log(`\n${main.sim.games} games per manabase; ± is the 95% margin of error.`);

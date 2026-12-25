@@ -25,12 +25,19 @@ export function candidateQuality(L, deckMask) {
   return useful * 10 + etb + (L.surveil ? 0.5 : 0) + (L.fetch ? 1 : 0) - drawback;
 }
 
-export function pickCandidates(cards, deckColors, max = 10) {
+// Lands the search may add. Not those with a drawback the simulator doesn't play, nor, outside
+// Commander, those that need a commander or the opponent's lands (Command Tower, Exotic Orchard).
+export function isOfferable(L, format) {
+  return !L.catch && !(L.identity && !format?.commander);
+}
+
+// The most promising lands for the deck's colors, best first. `ok(i)` can leave some out.
+export function pickCandidates(cards, deckColors, max = 10, ok = () => true) {
   const deckMask = deckColors.reduce((m, c) => m | COLOR_BITS[c], 0);
   const scored = [];
   for (let i = 0; i < cards.length; i++) {
     const d = cards[i];
-    if (!d.land || d.land.isBasic) continue;
+    if (!d.land || d.land.isBasic || !ok(i)) continue;
     const m = landMaskOf(d.land);
     const useful = popcount(m & deckMask);
     if (useful < 2 && !(d.land.fetch && deckColors.length > 1)) continue;
@@ -51,11 +58,36 @@ export function pairedGain(a, b) {
   return { gain, se: Math.sqrt(d.reduce((x, y) => x + (y - m) ** 2, 0) / (n - 1) / n) };
 }
 
+// The lands to search with a budget: half the best-looking ones, half the best-looking cheap ones
+// (at most an even share of the budget each). Among equals the cheapest comes first, and in
+// four-copy formats two lands that play the same are enough.
+export function pickOnBudget(cards, deckColors, max, budget, landCount, maxCopies = 4) {
+  const price = (i) => budget.next(i, cards[i].count);
+  const deckMask = deckColors.reduce((m, c) => m | COLOR_BITS[c], 0);
+  const alike = new Map();
+  const order = pickCandidates(cards, deckColors, cards.length, (i) => cards[i].count > 0 || price(i) <= budget.max)
+    .sort((a, b) => (cards[b].count > 0) - (cards[a].count > 0) || candidateQuality(cards[b].land, deckMask) - candidateQuality(cards[a].land, deckMask) || price(a) - price(b))
+    .filter((i) => {
+      if (cards[i].count > 0 || maxCopies < 4) return true;
+      const { utility, sink, notes, typeLine, legendary, ...plays } = cards[i].land;
+      const key = JSON.stringify(plays);
+      alike.set(key, (alike.get(key) ?? 0) + 1);
+      return alike.get(key) <= 2;
+    });
+  const share = budget.max / Math.max(1, landCount);
+  // The deck's own lands are always in; they don't use up the places of new ones.
+  const own = order.filter((i) => cards[i].count > 0);
+  const fresh = order.filter((i) => !cards[i].count);
+  const cheap = fresh.filter((i) => price(i) <= share).slice(0, Math.ceil(max / 2));
+  return [...own, ...[...new Set([...cheap, ...fresh])].slice(0, max)];
+}
+
 export async function optimizeLands(model, opts = {}) {
   const {
     games = 4000, quickGames = 400, seed = 777, maxIter = 40, maxCopies = 4, confirm = 5, pairFrom = 12,
     minGain = 0.0005, // smaller gains aren't worth changing a card for
     deckColors = [], onProgress = () => {}, sim = inlineSimulator, simOpts = {},
+    budget = null, // from createBudget(): every manabase it keeps fits in it
   } = opts;
   const cards = cloneCards(model.cards);
   const base = { ...model, cards }; // counts vary, the card list and its slots stay
@@ -65,14 +97,18 @@ export async function optimizeLands(model, opts = {}) {
   const pools = [].concat(opts.maxCandidates ?? [10, 30]).map((max) => {
     const flex = new Set();
     cards.forEach((d, i) => { if (d.land && !d.locked && (d.land.isBasic || d.count > 0)) flex.add(i); });
-    for (const i of pickCandidates(cards, deckColors, max)) if (!cards[i].locked) flex.add(i);
+    const picks = budget ? pickOnBudget(cards, deckColors, max, budget, cards.reduce((n, d) => n + (d.land ? d.count : 0), 0), maxCopies)
+      : pickCandidates(cards, deckColors, max, (i) => cards[i].count > 0 || isOfferable(cards[i].land, model.format));
+    for (const i of picks) if (!cards[i].locked) flex.add(i);
     return [...flex];
   });
   let pool = 0;
-  const cap = (i) => (cards[i].land.isBasic ? Infinity : maxCopies);
+  const cap = (i) => (cards[i].land.isBasic ? Infinity : cards[i].maxCount ?? maxCopies);
   // A step is one swap [from, to], or two made together.
   const apply = (step) => { const c = counts.slice(); for (const [from, to] of step) { c[from]--; c[to]++; } return c; };
   const allowed = (step) => { const c = apply(step); return step.every(([from, to]) => c[from] >= 0 && c[to] <= cap(to)); };
+  const fits = (step) => !budget || budget.fits(apply(step));
+  const saves = ([from, to]) => budget.last(from, counts[from]) > budget.next(to, counts[to]);
   // Steps are screened on one set of shuffles and confirmed on another, so a step
   // that only looked good by luck in the screen doesn't get accepted.
   const run = (variants, n, sd) => sim.simulateMany(base, variants, { ...simOpts, games: n, seed: sd });
@@ -105,15 +141,29 @@ export async function optimizeLands(model, opts = {}) {
     }
     if (!swaps.length) break;
     const ranked = await screen(swaps);
-    let best = await bestOf(ranked.slice(0, confirm));
+    let best = await bestOf(ranked.filter(fits).slice(0, confirm));
     if (!best) {
       // No single swap helps. Two together still can: a second check land pays off only once
       // there are more lands of its types.
       // Pair up the best swap into each land, so the pairs aren't ten versions of one idea.
       const near = [];
       for (const [x] of ranked) if (near.length < pairFrom && !near.some((y) => y[1] === x[1])) near.push(x);
-      const pairs = near.flatMap((x, i) => near.slice(i).map((y) => [x, y])).filter(allowed);
-      if (pairs.length) best = await bestOf((await screen(pairs)).slice(0, confirm));
+      const pairs = near.flatMap((x, i) => near.slice(i).map((y) => [x, y]));
+      if (budget) {
+        // Swaps that free money pay for the ones that don't fit: the best one out of each land.
+        const savers = [];
+        for (const [x] of ranked) if (savers.length < pairFrom && saves(x) && !savers.some((y) => y[0] === x[0])) savers.push(x);
+        for (const x of near) if (!fits([x])) for (const y of savers) if (!near.includes(y)) pairs.push([x, y]);
+      }
+      const steps = pairs.filter((p) => allowed(p) && fits(p));
+      if (steps.length) best = await bestOf((await screen(steps)).slice(0, confirm));
+    }
+    if (!best && (pool + 1 >= pools.length || pools[pool + 1].length <= flexList.length)) {
+      // The quick screen can miss a small but real gain, so before stopping, play the best swap
+      // into each land in full.
+      const into = [];
+      for (const step of ranked) if (fits(step) && !into.some((x) => x[0][1] === step[0][1])) into.push(step);
+      best = await bestOf(into.slice(confirm));
     }
     if (!best) {
       if (pool + 1 < pools.length && pools[pool + 1].length > flexList.length) { pool++; continue; }
