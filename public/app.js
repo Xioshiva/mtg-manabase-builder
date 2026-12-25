@@ -1,5 +1,5 @@
 import { parseDecklist, cardKey, formatDecklist, changeCount, replaceLands } from './lib/decklist.js';
-import { fetchCollection, searchLands, trimCard } from './lib/scryfall.js';
+import { fetchCollection, searchLands, trimCard, landPrices, fetchPrices } from './lib/scryfall.js';
 import { FORMATS } from './lib/formats.js';
 import { normalizeCard, isBasicName } from './lib/cards.js';
 import { colorDemand } from './lib/sim.js';
@@ -9,6 +9,7 @@ import { buildModel, runAnalysis, commandersOf } from './lib/analysis.js';
 import { createSimPool } from './lib/pool.js';
 import { createDeckStore } from './lib/deckstore.js';
 import { parseCombos, resolveCombos } from './lib/combo.js';
+import { parseBudget, formatMoney } from './lib/budget.js';
 import { landOptions, landsForColor } from './lib/lands.js';
 import { renderEditor, bindEditor, isLandCard } from './editor.js';
 
@@ -97,17 +98,37 @@ function deckColorsOf(entries, map) {
   return COLOR_ORDER.filter((c) => demand[c] > 0);
 }
 
-// Nonbasic lands legal in the format within the deck's colors (cached for the session).
+// The duals and fetches legal in the format for the deck's colors (cached for the session).
 async function legalLands(format, colors) {
-  const key = `manabase-lands-v3-${format.legalityKey}-${colors.join('')}`;
+  const key = `manabase-lands-v4-${format.legalityKey}-${colors.join('')}`;
   let lands = null;
   try { lands = JSON.parse(sessionStorage.getItem(key) || 'null'); } catch {}
   if (!lands) {
-    lands = (await searchLands(colors, format.legalityKey)).map(trimCard);
+    lands = landOptions(await searchLands(colors, format.legalityKey), colors, format).map((o) => trimCard(o.card));
     try { sessionStorage.setItem(key, JSON.stringify(lands)); } catch {}
     addToCache(lands);
   }
   return lands;
+}
+
+// The same lands with the price of their cheapest printing: { lands, prices }. `own` are the
+// deck's lands, which may not be among them. Prices are kept for the session.
+async function pricedLands(format, colors, own, currency) {
+  const key = `manabase-prices-v1-${format.legalityKey}-${colors.join('')}-${currency}`;
+  let saved = null;
+  try { saved = JSON.parse(sessionStorage.getItem(key) || 'null'); } catch {}
+  if (!saved) {
+    saved = { lands: [], prices: {} };
+    if (colors.length > 1) {
+      const lands = landOptions(await searchLands(colors, format.legalityKey, { currency }), colors, format).map((o) => o.card);
+      saved = { lands: lands.map(trimCard), prices: landPrices(lands, currency) };
+    }
+  }
+  const missing = own.filter((n) => !(cardKey(n) in saved.prices));
+  // null marks a land Scryfall has no price for, so it isn't asked for again.
+  if (missing.length) saved.prices = { ...saved.prices, ...Object.fromEntries(missing.map((n) => [cardKey(n), null])), ...await fetchPrices(missing, currency) };
+  try { sessionStorage.setItem(key, JSON.stringify(saved)); } catch {}
+  return saved;
 }
 
 function setStatus(text) { $('status').textContent = text; }
@@ -154,10 +175,29 @@ function landChangesText({ changes, rebuilt }, yours) {
   return `<p class="muted"><b>Out:</b> ${landNames(changes.out) || 'nothing'}. <b>In:</b> ${landNames(changes.in)}.${rebuilt ? ' Building from scratch beat swapping lands one by one, so more of them change.' : ''}</p>`;
 }
 
-function landTable(lands) {
-  return `<div class="table-wrap"><table><tr><th class="n">#</th><th>Land</th><th>Colors</th><th>Enters</th></tr>
-    ${lands.map((l) => `<tr><td class="n">${l.count}</td><td>${esc(l.name)}</td><td>${pips(l.colors)}</td><td class="muted">${esc(l.how)}</td></tr>`).join('')}
+function landTable(lands, currency) {
+  const price = (l) => (l.price === null ? 'unknown' : l.price ? formatMoney(l.price, currency) : '–');
+  return `<div class="table-wrap"><table><tr><th class="n">#</th><th>Land</th>${currency ? '<th class="n">Each</th>' : ''}<th>Colors</th><th>Enters</th></tr>
+    ${lands.map((l) => `<tr><td class="n">${l.count}</td><td>${esc(l.name)}</td>${currency ? `<td class="n">${price(l)}</td>` : ''}<td>${pips(l.colors)}</td><td class="muted">${esc(l.how)}</td></tr>`).join('')}
   </table></div>`;
+}
+
+// What the suggested lands cost, and what a bigger budget would buy.
+function budgetSection(r, cur, sug) {
+  const b = r.budget;
+  if (!b || !sug) return '';
+  const m = (x) => formatMoney(x, b.currency);
+  const none = [...new Set([...b.currentUnpriced, ...sug.unpriced])];
+  const value = (s) => (s.combo ? s.combo.turns[s.combo.turns.length - 1].win : s.castOnCurve);
+  const u = sug.unlimited;
+  const goal = u?.got.combo ? `of games with the combo done by turn ${u.got.combo.turns.length},` : 'of spells castable on curve,';
+  return `<section class="panel"><h2>Budget</h2>
+    <p>The suggested lands cost <b class="${sug.cost <= b.limit ? 'ok' : 'bad'}">${m(sug.cost)}</b>${b.owned ? ' on top of the lands you own' : ''}, with a budget of <b>${m(b.limit)}</b>.${cur ? ` The lands in your list are worth ${m(b.currentCost)}.` : ''}</p>
+    ${u ? `<p>${u.yours ? `The lands in your list (<b>${m(u.cost)}</b>${b.owned ? ' to buy' : ''}) stay ahead: they reach` : `With no limit, the search would spend <b>${m(u.cost)}</b> and reach`} <b>${pct(value(u.got))}</b> ${goal} instead of ${pct(value(u.had))}.</p>
+      ${u.yours ? '' : `<details><summary>See those lands</summary>${landTable(u.lands, b.currency)}</details>`}` : '<p>More money would not clearly help: the search found nothing better without a limit.</p>'}
+    ${none.length ? `<p class="muted">Scryfall has no price for ${none.map(esc).join(', ')}, so ${none.length === 1 ? 'it is' : 'they are'} not in these totals.</p>` : ''}
+    ${r.notes.filter((n) => /budget/.test(n)).map((n) => `<p class="muted">${esc(n)}</p>`).join('')}
+    <p class="muted">Prices are Scryfall's daily prices for each land's cheapest printing, without shipping. Basic lands count as free, and spells aren't counted.</p></section>`;
 }
 
 // For each color short of sources, the best legal duals the deck doesn't play yet.
@@ -242,8 +282,8 @@ function render(r) {
 
   html.push(`<section class="panel"><h2>${sug ? 'Suggested manabase' : 'Your manabase'}</h2>${kpis(cur, sug)}
     <div class="grid">
-      ${cur ? `<div><h3>Yours (${cur.lands.reduce((a, l) => a + l.count, 0)} lands)</h3>${landTable(cur.lands)}</div>` : ''}
-      ${sug ? `<div><h3>Suggested (${sug.lands.reduce((a, l) => a + l.count, 0)} lands)</h3>${landTable(sug.lands)}
+      ${cur ? `<div><h3>Yours (${cur.lands.reduce((a, l) => a + l.count, 0)} lands)</h3>${landTable(cur.lands, r.budget?.currency)}</div>` : ''}
+      ${sug ? `<div><h3>Suggested (${sug.lands.reduce((a, l) => a + l.count, 0)} lands)</h3>${landTable(sug.lands, r.budget?.currency)}
         <h3>Copy into your list</h3><div class="landlist" id="landlist">${sug.lands.map((l) => `${l.count} ${esc(l.name.split(' // ')[0])}`).join('\n')}</div>
         ${landChangesText(sug, cur)}
         ${sug.locked && sug.locked.length ? `<p class="muted">🔒 Kept as you locked them: ${sug.locked.map(esc).join(', ')}.</p>` : ''}
@@ -252,6 +292,7 @@ function render(r) {
       </div>` : ''}
     </div></section>`);
 
+  html.push(budgetSection(r, cur, sug));
   html.push(comboSection(r, cur, sug));
 
   const spellsCur = cur ? new Map(cur.sim.spells.map((s) => [s.name, s])) : new Map();
@@ -318,13 +359,28 @@ async function run() {
   const parsed = parseDecklist(text);
   if (!parsed.main.length) { setStatus('Paste a decklist first.'); return; }
   const format = FORMATS[$('format').value];
+  let limit = null;
+  try {
+    if ($('optimize').checked) limit = parseBudget($('budget').value);
+  } catch (err) {
+    setStatus(err.message);
+    $('budget').focus();
+    return;
+  }
+  const currency = $('currency').value;
   $('run').disabled = true;
   try {
     const commanders = commandersOf(parsed, format);
     const names = [...parsed.main, ...commanders].map((c) => c.name);
     const { map } = await getCards(names);
-    let candidateCards = [];
-    if ($('optimize').checked) {
+    let candidateCards = [], prices = null;
+    if (limit !== null) {
+      setStatus('Looking up land prices…');
+      const own = [...map.values()].filter((c) => isLandCard(c) && !/\bBasic\b/.test(c.type_line || '')).map((c) => c.name);
+      const priced = await pricedLands(format, deckColorsOf([...parsed.main, ...commanders], map), own, currency);
+      candidateCards = priced.lands;
+      prices = priced.prices;
+    } else if ($('optimize').checked) {
       const colors = deckColorsOf([...parsed.main, ...commanders], map);
       if (colors.length > 1) {
         setStatus('Looking up dual lands legal in ' + format.name + '…');
@@ -342,6 +398,7 @@ async function run() {
       landCount: Number($('landCount').value) || undefined, optimize: $('optimize').checked, keepUtility: $('keepUtility').checked,
       lockedLands: parsed.main.filter((e) => state.locks.has(cardKey(e.name))).map((e) => e.name),
       combo: $('combo').value.trim() ? { text: $('combo').value, turns: Number($('comboTurns').value), optimize: $('comboGoal').value === 'combo' } : null,
+      budget: limit === null ? null : { limit, prices, currency, owned: $('owned').checked },
       sim: pool,
       onProgress: (p) => { if (id === runId) setStatus(`${p.stage}${p.iter ? ` (step ${p.iter})` : ''} on ${threads}…`); },
     });
@@ -433,8 +490,15 @@ function saveWorkingDeck() {
     localStorage.setItem('manabase-locks', JSON.stringify([...state.locks]));
     localStorage.setItem('manabase-format', $('format').value);
     localStorage.setItem('manabase-combo', $('combo').value);
+    localStorage.setItem('manabase-budget', JSON.stringify({ limit: $('budget').value, currency: $('currency').value, owned: $('owned').checked }));
   } catch {}
 }
+
+// The budget is part of the search, so it is off without it.
+function budgetState() {
+  for (const id of ['budget', 'currency', 'owned']) $(id).disabled = !$('optimize').checked;
+}
+$('optimize').addEventListener('change', budgetState);
 
 // ---- The combo box ----
 function setCombo(text) {
@@ -507,7 +571,7 @@ async function refresh() {
   state.lands = entry;
   drawEditor();
   try {
-    entry.options = landOptions(await legalLands(format, colors), colors);
+    entry.options = landOptions(await legalLands(format, colors), colors, format);
   } catch (err) {
     // An empty key makes the next refresh try again.
     entry.options = [];
@@ -670,7 +734,12 @@ try {
   state.locks = new Set(JSON.parse(localStorage.getItem('manabase-locks') || '[]'));
   $('deck').value = localStorage.getItem('manabase-deck') || '';
   setCombo(localStorage.getItem('manabase-combo') || '');
+  const money = JSON.parse(localStorage.getItem('manabase-budget') || '{}');
+  $('budget').value = money.limit || '';
+  if (money.currency === 'usd') $('currency').value = 'usd';
+  $('owned').checked = !!money.owned;
 } catch {}
+budgetState();
 state.deck = parseDecklist($('deck').value);
 showView(state.deck.main.length ? 'cards' : 'text');
 if (state.deck.main.length) refresh();

@@ -1,6 +1,6 @@
 # Manabase Builder
 
-Paste a Magic: The Gathering decklist, or a Moxfield or MTGTop8 deck link, and the builder does six things:
+Paste a Magic: The Gathering decklist, or a Moxfield or MTGTop8 deck link, and the builder does seven things:
 
 1. **Recommends a land count** with Frank Karsten's formula, which uses average mana value, cheap card draw and spell/land double-faced cards.
 2. **Estimates the colored sources you need** in each color so every spell is castable on curve 90% of the time.
@@ -8,6 +8,7 @@ Paste a Magic: The Gathering decklist, or a Moxfield or MTGTop8 deck link, and t
 4. **Searches for a better manabase**. It swaps basics and dual lands legal in your format, one or two at a time, and keeps each swap that does better in simulation. It climbs from your own lands and from a from-scratch build, and keeps the better result. Lands that do more than make mana (creature lands, lands that draw or make tokens, graveyard hate) stay as they are, because the simulator can't judge what they're worth. Untick "Keep lands that do more than make mana" (or pass `--swap-utility`) to let the search replace them too. Lands you lock in the deck editor are never swapped.
 5. **Compares land counts** from two fewer to two more lands, looking at land drops, flood and mana spent.
 6. **Gives your combo's odds by turn**. Name the pieces, and it plays your cantrips, tutors and rituals to assemble them, says how often the combo is done by each turn, and can pick the lands that get there soonest.
+7. **Builds on a budget**. Set the most your lands may cost, in euros or dollars, and it finds the best manabase that fits.
 
 Standard, Pioneer, Modern, Duel Commander and Commander are supported (see `public/lib/formats.js`).
 
@@ -59,6 +60,14 @@ node cli.js "https://www.mtgtop8.com/event?e=<event>&d=<deck>&f=ST"   # import f
 node cli.js test/fixtures/izzet.txt --cards test/fixtures/cards.json   # offline sample
 ```
 
+On a budget:
+
+```
+node cli.js mydeck.txt --budget 25                    # the best lands for at most 25 euros
+node cli.js mydeck.txt --budget 25 --currency usd     # in dollars
+node cli.js mydeck.txt --budget 25 --owned            # I have the deck's lands, count only new ones
+```
+
 Combo odds on the command line (repeat `--combo` for a deck with several):
 
 ```
@@ -94,6 +103,18 @@ How the bot plays for a combo:
 When the search picks lands for the combo it maximizes the average of the "completed" odds over the turns you look at, so both faster and more reliable count. The rest of the deck is ignored, which is why the page still shows how it casts on curve.
 
 There is no opponent: nothing is countered, discarded or destroyed. Read the odds as the best case. Combos that go through the graveyard (Reanimate, Underworld Breach), delve, storm counts and tutors that need an activated ability (Survival of the Fittest, Wishclaw Talisman) aren't modelled.
+
+## Manabase on a budget
+
+Type an amount in **Land budget** and pick € or $. Every manabase the search suggests then costs that much or less. It works with all the other settings: both modes, locked lands, and the lands that complete a combo soonest. The results show the price of each land, what your own lands are worth, and how much better the lands could be with no limit.
+
+- **Prices** are Scryfall's daily prices (Cardmarket for euros, TCGplayer for dollars) for each land's cheapest printing, without shipping. Basic lands, snow basics included, count as free. Only lands count, not spells.
+- **I own the lands in my list** makes the copies already in your deck free, so the budget only covers new ones.
+- **Locked lands** stay even if they cost more than the budget; the results say so. Lands that do more than make mana are kept only while the budget can hold them.
+- **A land without a price** is never suggested.
+- **How it searches**: from your lands it takes out the most expensive copies until the rest fits, fills the gaps with cheaper duals and basics, and then swaps as usual. It also tries pairs of swaps where one frees the money for the other, and it looks through the cheap lands as well as the best-looking ones. It also climbs once more with no limit, to tell you what more money would buy. All that takes longer than a search without a budget: up to three times as long for a Commander deck (about 4 minutes on 4 threads, less on a faster computer).
+
+With or without a budget, the search never adds a land with a drawback the simulator doesn't play, because it would look better than it is: lands that run out of counters (Gemstone Mine, the Vivid lands), that ask for mana or a land as they enter (Rupture Spire, Crosis's Catacombs), that don't untap every turn (Land Cap), that copy your other lands' colors (Reflecting Pool), and the like. Command Tower and Exotic Orchard are only suggested in the Commander formats. If your deck already plays one of these, it can stay, but the search adds no more copies.
 
 ## Tested on real decks
 
@@ -209,6 +230,7 @@ public/lib/sim.js        the game simulator
 public/lib/pool.js       spreads simulations across threads
 public/lib/recommend.js  land count formula, sources needed, basic split
 public/lib/optimize.js   manabase search, land count sweep
+public/lib/budget.js     what a manabase costs and whether it fits a budget
 public/lib/analysis.js   puts it all together
 public/lib/formats.js    format rules (add new formats here)
 public/app.js            the web page

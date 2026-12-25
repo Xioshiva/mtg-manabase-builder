@@ -217,6 +217,28 @@ function grantedTypes(text) {
 // a Plains or Island card, put it onto the battlefield (tapped)".
 const FETCH = /^\{t\}, (?:pay (\d+) life, )?sacrifice [^:]+: search your library for an? (basic )?([a-z ,]{1,60}?) card, put it onto the battlefield( tapped)?/;
 
+// Drawbacks the simulator doesn't play, which make a land look better than it is. The search and
+// the list of lands worth adding leave these lands out unless the deck already plays them.
+const UNPLAYED_CATCH = [
+  /doesn't untap during your/, // Land Cap, Cinder Marsh, Forsaken City
+  /remove an? \w+ counter from this land: add/, // Gemstone Mine, Tendo Ice Bridge, the Vivid lands
+  /pay \{e\}: add/, // Aether Hub
+  /if you control no \w+, sacrifice/, // Glimmervoid, Thran Quarry
+  /sacrifice it unless you (?:pay|tap)/, // Rupture Spire, Command Bridge
+  /sacrifice it unless you return a non-lair/, // Crosis's Catacombs
+  /sacrifice two untapped lands instead/, // Lotus Vale
+  /return this land to its owner's hand/, // Undiscovered Paradise
+  /opponent gains control of this land/, // Rainbow Vale
+  /unless any player pays/, // Rhystic Cave
+  /activate only if this land entered this turn\./, // Mirrex
+  /: add [^.]*\. activate only if you control an artifact/, // Spire of Industry
+  /(?:type|color) that a (?:land|gate) you control could produce/, // Reflecting Pool, Gond Gate
+  /add one mana of any color among|choose a color of a permanent you control/, // Plaza of Heroes, Meteor Crater
+  /color chosen as you drafted|of the circled colors/, // Paliano, Cryptic Spires
+  /spend this mana only to cast an? (?!creature|instant|sorcery)/, // Base Camp
+  /mana abilities of this land cost/, // Thran Portal
+];
+
 export function parseLand(face, producedFallback) {
   const typeLine = face.type_line || '';
   const types = subtypes(typeLine);
@@ -251,6 +273,7 @@ export function parseLand(face, producedFallback) {
     identity: false, // makes "any color in your commander's color identity" (Command Tower)
     shockLife: 0, // life paid to have it enter untapped
     utility: false, // does something besides making mana (creature land, card draw, ...)
+    catch: false, // has a drawback the simulator doesn't play (see UNPLAYED_CATCH)
     notes: [],
   };
   const text = stripReminder(face.oracle_text);
@@ -375,6 +398,8 @@ export function parseLand(face, producedFallback) {
   // +1/+1 counter on each creature you control"): somewhere to put spare mana (opts.manaSinks).
   const sink = text.match(/^((?:\{(?!T\})[^}]+\})+), \{T\}: (?!Add\b)(.*)$/m);
   if (sink && !/sacrifice|search|\badd\b/i.test(sink[2]) && !/\{X\}/.test(sink[1])) land.sink = parseCost(sink[1]);
+  land.catch = UNPLAYED_CATCH.some((re) => re.test(lower.replaceAll(String(face.name || '').toLowerCase() || '\0', 'this land')))
+    || !!land.fetch && land.etb === 'tapped'; // Bad River: enters tapped and only fetches next turn
   land.utility = lower.split('\n').some((l) => l.trim() && !isManaLine(l.trim()));
   return land;
 }

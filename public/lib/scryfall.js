@@ -1,12 +1,15 @@
 // Scryfall client. Works in the browser (Scryfall allows cross-origin requests)
 // and in Node 18+.
-import { cardKey } from './decklist.js';
+import { cardKey, indexCards } from './decklist.js';
 
 const API = 'https://api.scryfall.com';
+// Scryfall refuses the default User-Agent of Node's fetch. Browsers send their own, and setting
+// one there would only add a preflight request.
+const AGENT = typeof window === 'undefined' && globalThis.process?.versions?.node ? { 'User-Agent': 'ManabaseBuilder/1.0' } : {};
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function getJson(url, init, fetchImpl) {
-  const res = await fetchImpl(url, { ...init, headers: { Accept: 'application/json', ...(init && init.headers) } });
+  const res = await fetchImpl(url, { ...init, headers: { Accept: 'application/json', ...AGENT, ...(init && init.headers) } });
   if (!res.ok && res.status !== 404) throw new Error(`Scryfall returned ${res.status} for ${url}`);
   return res.json();
 }
@@ -38,10 +41,8 @@ export async function fetchCollection(names, { fetchImpl = globalThis.fetch, onP
   return { cards, notFound };
 }
 
-// Nonbasic lands legal in the format whose color identity fits the deck.
-export async function searchLands(colors, legalityKey, { fetchImpl = globalThis.fetch, limit = 175 } = {}) {
-  const id = colors.length ? colors.join('').toLowerCase() : 'c';
-  const q = `t:land -t:basic f:${legalityKey} id<=${id}`;
+// Every page of a card search.
+async function searchAll(q, { fetchImpl, limit }) {
   let url = `${API}/cards/search?order=edhrec&unique=cards&q=${encodeURIComponent(q)}`;
   const out = [];
   while (url && out.length < limit) {
@@ -52,6 +53,40 @@ export async function searchLands(colors, legalityKey, { fetchImpl = globalThis.
     if (url) await sleep(100);
   }
   return out;
+}
+
+// Asks for each card's cheapest printing. Summer Magic (sum) is left out: its few sales give
+// prices such as a 0.02 euro Badlands.
+const cheapest = (currency) => ` prefer:${currency}-low -e:sum`;
+
+// Nonbasic lands legal in the format whose color identity fits the deck. With a currency ('eur'
+// or 'usd') they come as their cheapest printing, for landPrices.
+export async function searchLands(colors, legalityKey, { fetchImpl = globalThis.fetch, limit = 1500, currency = null } = {}) {
+  const id = colors.length ? colors.join('').toLowerCase() : 'c';
+  return searchAll(`t:land -t:basic f:${legalityKey} id<=${id}${currency ? cheapest(currency) : ''}`, { fetchImpl, limit });
+}
+
+// Scryfall cards -> { cardKey(name): price of the cheapest version, foil included }. Cards
+// without a price are left out.
+export function landPrices(cards, currency = 'eur') {
+  const out = {};
+  for (const [key, c] of indexCards(cards)) {
+    const found = [c.prices?.[currency], c.prices?.[`${currency}_foil`]].filter(Boolean).map(Number);
+    if (found.length) out[key] = Math.min(...found);
+  }
+  return out;
+}
+
+// Prices for cards by name (the deck's own lands), in the same shape as landPrices.
+export async function fetchPrices(names, currency = 'eur', { fetchImpl = globalThis.fetch } = {}) {
+  const unique = [...new Set(names)];
+  const cards = [];
+  for (let i = 0; i < unique.length; i += 15) {
+    if (i) await sleep(100);
+    const q = unique.slice(i, i + 15).map((n) => `!"${n.replace(/"/g, '')}"`).join(' or ');
+    cards.push(...await searchAll(`(${q})${cheapest(currency)}`, { fetchImpl, limit: 100 }));
+  }
+  return landPrices(cards, currency);
 }
 
 // Keep only the fields the builder reads, so card data is small enough to cache.

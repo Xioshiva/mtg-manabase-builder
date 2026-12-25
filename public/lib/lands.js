@@ -2,7 +2,7 @@
 // fetches that can find two or more of them, most useful first.
 import { COLOR_ORDER, COLOR_BITS, popcount } from './mana.js';
 import { normalizeCard, landColors, landSummary } from './cards.js';
-import { candidateQuality } from './optimize.js';
+import { candidateQuality, isOfferable } from './optimize.js';
 
 function deckMaskOf(deckColors) {
   return COLOR_ORDER.reduce((m, c) => ((deckColors || []).includes(c) ? m | COLOR_BITS[c] : m), 0);
@@ -13,9 +13,10 @@ function colorString(mask) {
   return COLOR_ORDER.filter((c) => mask & COLOR_BITS[c]).join('');
 }
 
-// scryfallLands: Scryfall land cards (from searchLands), deckColors: ['U', 'R'].
+// scryfallLands: Scryfall land cards (from searchLands), deckColors: ['U', 'R'], format: from
+// formats.js (Command Tower is only offered in Commander formats).
 // -> [{ name, card, colors, how, etb, quality }], best first, then by name.
-export function landOptions(scryfallLands, deckColors) {
+export function landOptions(scryfallLands, deckColors, format) {
   const deckMask = deckMaskOf(deckColors);
   if (popcount(deckMask) < 2) return [];
   const out = [];
@@ -23,7 +24,7 @@ export function landOptions(scryfallLands, deckColors) {
   for (const card of scryfallLands || []) {
     if (!card || seen.has(card.name)) continue;
     const land = normalizeCard(card).land;
-    if (!land || land.isBasic) continue;
+    if (!land || land.isBasic || !isOfferable(land, format)) continue;
     // landColors counts what a fetch can find, so fetches for two deck colors pass too.
     const mask = landColors(land) & deckMask;
     if (popcount(mask) < 2) continue;

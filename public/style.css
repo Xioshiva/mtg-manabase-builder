@@ -26,6 +26,9 @@ label { display: block; font-weight: 600; }
 .controls label.check { display: flex; gap: 6px; align-items: center; font-weight: normal; }
 select, input[type=number] { display: block; margin-top: 4px; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; }
 input[type=number] { width: 90px; }
+.money { display: flex; gap: 4px; }
+.money input { width: 90px; margin-top: 4px; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; }
+.budget-hint { margin: 8px 0 0; }
 .import { margin-bottom: 14px; }
 .import .row { display: flex; gap: 8px; margin-top: 4px; }
 .import input { flex: 1; min-width: 0; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; }
