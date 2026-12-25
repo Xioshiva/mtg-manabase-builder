@@ -437,7 +437,8 @@ $('suggest').addEventListener('click', async () => {
     const unit = forCombo ? `combo by T${s.turns}` : 'on curve';
     const clear = found.filter((x) => x.clear);
     const list = over ? found : clear;
-    const intro = over ? 'You are over your budget. These swaps save the most money for the least loss.'
+    const intro = over && !list.length ? 'You are over your budget, but no swap brings the cost down without taking out a land that stays.'
+      : over ? 'You are over your budget. These swaps save the most money for the least loss.'
       : clear.length ? '' : `No single swap clearly helps${limit === null ? '' : ' within your budget'}. For a deeper search that also tries pairs, use Analyze on the <a href="./">Build</a> page.`;
     $('swaps').innerHTML = `${intro ? `<p>${intro}</p>` : ''}${list.map((x) => `<div class="swap"><span>− ${esc(front(tuner.cards[x.from].name))}<br>+ <span class="name" data-card="${esc(cardKey(tuner.cards[x.to].name))}">${esc(front(tuner.cards[x.to].name))}</span></span>
       <span class="end">${change(x.shown, 0, true)} <span class="muted">${unit}</span>${lands && Math.abs(x.cost) >= 0.005 ? `<br><span class="muted">${x.cost > 0 ? '+' : '−'}${money(Math.abs(x.cost))}</span>` : ''}</span>

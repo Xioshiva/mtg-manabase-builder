@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { normalizeCard, basicLandDef, landSummary } from '../public/lib/cards.js';
+import { normalizeCard, basicLandDef, landSummary, hasType } from '../public/lib/cards.js';
 import { COLOR_BITS as C, ANY_COLOR } from '../public/lib/mana.js';
 import { simulate } from '../public/lib/sim.js';
 import { parseDecklist, cardKey, indexCards } from '../public/lib/decklist.js';
@@ -257,6 +257,29 @@ test('third-pass fixes: rummage, play-this-turn, discard-then-draw, typed digs, 
   const noJace = simulate(deck(spell('Not Jace', '{2}{U}', 3, 16, { type: 'Legendary Planeswalker — Kaito' })), { games: 2000, seed: 3 });
   assert.ok(jace.spells.find((x) => x.name === 'Opt-ish').onCurve > 0.5);
   assert.equal(noJace.spells.find((x) => x.name === 'Opt-ish').onCurve, 0);
+});
+
+test('Elven Passage puts its land in untapped with an Elf in hand or in play, and tapped without one', () => {
+  // Every land is a Passage or a Forest it can find, and every spell costs {G}.
+  const one = (type, text) => spell('One', '{G}', 1, 20, { type, text });
+  const passages = (creature, land = real('Elven Passage', 14)) => simulate({ cards: [creature, land, basicLandDef('G', 26)], format: { ...standard, maxCopies: 60 } }, { games: 4000, play: 'draw' }).castOnCurve;
+  const elf = passages(one('Creature — Elf Druid')), human = passages(one('Creature — Human'));
+  const basics = passages(one('Creature — Human'), { ...basicLandDef('G', 14), name: 'More Forests' });
+  assert.ok(Math.abs(elf - basics) < 0.002, `with an Elf it is as good as a basic: ${elf} vs ${basics}`);
+  assert.ok(human < basics - 0.005, `without one it enters tapped: ${human} vs ${basics}`);
+  assert.equal(passages(one('Creature — Shapeshifter', 'Changeling (This card is every creature type.)')), elf, 'a changeling is an Elf');
+});
+
+test('a changeling has every creature type, and only those', () => {
+  const line = spell('Shifter', '{1}', 1, 1, { type: 'Creature — Shapeshifter', text: 'Changeling (This card is every creature type.)' }).spell.typeLine.toLowerCase();
+  assert.deepEqual(['elf', 'dragon', 'creature', 'artifact', 'jace'].map((w) => hasType(line, w)), [true, true, true, false, false]);
+});
+
+test('surveil lands are kept by the search', async () => {
+  const model = { cards: [real('Meticulous Archive', 4), basicLandDef('W', 10), basicLandDef('U', 10), spell('A', '{W}{U}', 2, 36)], format: standard };
+  const r = await runAnalysis({ model, games: 400 });
+  assert.deepEqual(r.suggested.kept, ['Meticulous Archive']);
+  assert.equal(r.suggested.lands.find((l) => l.name === 'Meticulous Archive').count, 4);
 });
 
 test('lands that do more than make mana are kept by the search', async () => {

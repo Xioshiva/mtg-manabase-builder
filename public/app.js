@@ -1,7 +1,7 @@
 import { parseDecklist, cardKey, formatDecklist, changeCount, replaceLands } from './lib/decklist.js';
 import { FORMATS } from './lib/formats.js';
 import { normalizeCard, isBasicName } from './lib/cards.js';
-import { recognizeDeckLink } from './lib/importers.js';
+import { recognizeDeckLink, linkProblem } from './lib/importers.js';
 import { buildModel, runAnalysis, commandersOf } from './lib/analysis.js';
 import { createDeckStore } from './lib/deckstore.js';
 import { parseCombos, resolveCombos } from './lib/combo.js';
@@ -169,7 +169,7 @@ function render(r) {
       ${sug ? `<div><h3>Suggested, ${count(sug.lands)} lands</h3>${landTable(sug.lands, r.budget?.currency, cur?.lands)}
         ${landChangesText(sug, cur)}
         ${sug.locked && sug.locked.length ? `<p class="muted">Kept as you locked them: ${sug.locked.map(esc).join(', ')}.</p>` : ''}
-        ${sug.kept && sug.kept.length ? `<p class="muted">Kept as they are because they do more than make mana: ${sug.kept.map(esc).join(', ')}.</p>` : ''}
+        ${sug.kept && sug.kept.length ? `<p class="muted">Kept as they are because they surveil or do more than make mana, which the odds leave out: ${sug.kept.map(esc).join(', ')}.</p>` : ''}
         <button id="applySuggested">Use these lands in my list</button>
         <details class="astext"><summary>Show as text to copy</summary><div class="landlist" id="landlist">${sug.lands.map((l) => `${l.count} ${esc(l.name.split(' // ')[0])}`).join('\n')}</div></details>
       </div>` : ''}
@@ -305,14 +305,20 @@ async function run() {
   }
 }
 
+// What the import is doing, right under its button. (The status line by Analyze can be off screen.)
+function importStatus(text, bad = false) {
+  $('importStatus').textContent = text;
+  $('importStatus').classList.toggle('bad', bad);
+}
+
 async function importLink() {
   const link = $('deckLink').value.trim();
   const known = recognizeDeckLink(link);
-  if (!known) { setStatus('Paste a link to a Moxfield deck or an MTGTop8 deck.'); return; }
+  if (!known) { importStatus(linkProblem(link), true); $('deckLink').focus(); return; }
   $('importLink').disabled = true;
-  setStatus(`Importing from ${known.site}…`);
+  importStatus(`Importing from ${known.site}…`);
   try {
-    const res = await fetch(`/api/deck?url=${encodeURIComponent(link)}`);
+    const res = await fetch(`/api/deck?url=${encodeURIComponent(link)}`).catch(() => { throw new Error('the app isn\'t answering; is its black window still open?'); });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.error || `server returned ${res.status}`);
     if (body.format && FORMATS[body.format]) $('format').value = body.format;
@@ -320,10 +326,12 @@ async function importLink() {
     startNewDeck(body.name || '');
     setDeckText(body.text);
     showView('cards');
-    setStatus(`Imported ${body.name || 'deck'} from ${known.site}.`);
+    importStatus(`Imported ${body.name || 'deck'} from ${known.site}.`);
   } catch (err) {
-    const how = known.site === 'Moxfield' ? 'In Moxfield, use Export → Copy for MTGA' : 'On MTGTop8, open the deck and use the MTGO export';
-    setStatus(`Couldn't import from ${known.site} (${err.message}). ${how}, then paste the list below.`);
+    // Pasting always works, so open the box for it.
+    const how = known.site === 'Moxfield' ? 'In Moxfield, use Export, then Copy for MTGA,' : 'On MTGTop8, open the deck and use its MTGO export,';
+    importStatus(`Couldn't import from ${known.site}: ${err.message}. ${how} and paste the list in the Text tab.`, true);
+    showView('text');
   } finally {
     $('importLink').disabled = false;
   }
@@ -356,6 +364,7 @@ let typing = null; // pending update from the text box
 
 // A deck that didn't come from the saved list: forget the old results and saved name.
 function startNewDeck(name) {
+  importStatus('');
   clearResults();
   openedName = null;
   setCombo('');

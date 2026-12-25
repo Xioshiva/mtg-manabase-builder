@@ -20,6 +20,17 @@ function typeBits(text) {
   return m;
 }
 
+// Words on a type line that a changeling doesn't have by being every creature type.
+const NOT_CREATURE_TYPES = new Set(['artifact', 'enchantment', 'instant', 'sorcery', 'planeswalker', 'battle', 'land', 'legendary', 'snow', 'kindred',
+  'equipment', 'vehicle', 'treasure', 'food', 'clue', 'aura', 'saga', 'shrine', 'curse', 'rune', 'plains', 'island', 'swamp', 'mountain', 'forest',
+  'jace', 'chandra', 'liliana', 'ajani', 'garruk', 'nissa', 'gideon', 'teferi']);
+
+// Whether a lower-case type line has the type `word`. Changelings are every creature type;
+// parseSpell marks them with the word "changeling" on their type line.
+export function hasType(typeLine, word) {
+  return typeLine.includes(word) || (typeLine.includes('changeling') && !NOT_CREATURE_TYPES.has(word));
+}
+
 function subtypes(typeLine) {
   const parts = (typeLine || '').split('—');
   return parts.length > 1 ? typeBits(parts[1]) : 0;
@@ -565,7 +576,7 @@ export function canFind(f, d) {
     if (w === 'permanent') return !/\b(instant|sorcery)\b/.test(typeLine);
     if (w === 'colorless') return !(colors & ANY_COLOR);
     if (/^non-?[a-z]+$/.test(w)) return !typeLine.includes(w.replace(/^non-?/, ''));
-    return typeLine.includes(w);
+    return hasType(typeLine, w);
   }));
 }
 
@@ -730,7 +741,7 @@ function parseSpell(face, card) {
     colorless: !!(face.mana_cost ?? card.mana_cost) && !/\{[^}]*[WUBRG][^}]*\}/.test(face.mana_cost ?? card.mana_cost) || /^devoid\b/m.test(text),
     // Remand draws, but it needs a spell to counter.
     effect: /^counter target/m.test(text) ? null : parseDrawEffect(face.oracle_text, typeLine, notes),
-    typeLine,
+    typeLine: /^changeling\b/im.test(face.oracle_text || '') ? `${typeLine} Changeling` : typeLine,
     costReduction: /this spell costs \{[x\d]+\} less to cast|costs \{[x\d]+\} less to cast for each|^(affinity for|convoke|delve|improvise)\b/m.test(text),
     extraCost: null, // { generic, pips, unlessType: [words], fromHand, sacrifice }
     treasure: parseTreasure(text, /\b(Instant|Sorcery)\b/.test(typeLine)),
@@ -941,6 +952,12 @@ export function basicLandDef(color, count = 0) {
 
 export function isBasicName(name) {
   return Object.values(BASIC_BY_COLOR).includes(name);
+}
+
+// Lands the searches never take out unless asked to: the ones that do more than make mana, and
+// surveil lands, because what surveil is worth later in the game isn't in any of the numbers.
+export function isKeeper(land) {
+  return land.utility || land.surveil > 0;
 }
 
 // Every color a land can make for at least some spells (choices and fetches included).

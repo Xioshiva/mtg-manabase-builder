@@ -4,7 +4,7 @@
 // could be cast on curve, and how much mana actually got used.
 import { makeRng, shuffle } from './rng.js';
 import { payCost, popcount, COLOR_ORDER, COLOR_BITS, ANY_COLOR } from './mana.js';
-import { canFind } from './cards.js';
+import { canFind, hasType } from './cards.js';
 import { payAll } from './combo.js';
 
 // A Treasure token: one mana of any color, used up when tapped.
@@ -206,7 +206,7 @@ export function simulateChunks(model, opts, from, to) {
   const isLandIdx = (ci) => landish[ci];
   const landsInHand = () => { let n = 0; for (const ci of hand) if (landish[ci]) n++; return n; };
   const needLand = (extra = 0) => (combo ? comboLands() < comboLandGoal() - extra : bf.length + landsInHand() + extra < Math.min(wantLands, turn + 2));
-  const controls = (word) => perms.some((p) => p.typeLine.includes(word)) || hand.some((ci) => (defs[ci].spell?.typeLine || '').toLowerCase().includes(word));
+  const controls = (word) => perms.some((p) => hasType(p.typeLine, word)) || hand.some((ci) => hasType((defs[ci].spell?.typeLine || '').toLowerCase(), word));
 
   // Mana a source can make for a spell of `kind` ('creature' | 'spell' | 'other'; null = any).
   function srcMask(x, kind, freeOnly) {
@@ -273,7 +273,7 @@ export function simulateChunks(model, opts, from, to) {
     return { masks, refs, penalty, slots };
   }
 
-  const isType = (typeLine, words) => words.some((w) => typeLine.includes(w));
+  const isType = (typeLine, words) => words.some((w) => hasType(typeLine, w));
   // Whether the "behold a X" / "sacrifice an X" alternative to the extra mana is available.
   function canSkipExtra(ex, d, skipPos) {
     if (!ex.unlessType) return false;
@@ -370,7 +370,7 @@ export function simulateChunks(model, opts, from, to) {
       if (d.spell && !d.spell.isCreature && filter.includes('noncreature')) return true;
       if ((landish[ci] || d.spell?.colorless) && filter.includes('colorless')) return true;
       const typeLine = (d.spell?.typeLine || '').toLowerCase();
-      return filter.some((f) => f.startsWith('type:') && typeLine.includes(f.slice(5)));
+      return filter.some((f) => f.startsWith('type:') && hasType(typeLine, f.slice(5)));
     };
     for (let t = 0; t < take; t++) {
       const wantLand = needLand();

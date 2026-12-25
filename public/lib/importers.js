@@ -13,6 +13,15 @@ export function recognizeDeckLink(input) {
   return null;
 }
 
+// What to tell someone whose link recognizeDeckLink doesn't take.
+export function linkProblem(input) {
+  const s = (input || '').trim();
+  if (!s) return 'Paste a link to a Moxfield or MTGTop8 deck first.';
+  if (/mtgtop8/i.test(s)) return 'That MTGTop8 link is for a whole event. Click a deck in it, then copy the address again (it has "d=" in it).';
+  if (/moxfield/i.test(s)) return 'That Moxfield link isn\'t for a deck. Open the deck, then copy the address (moxfield.com/decks/…).';
+  return 'Only Moxfield and MTGTop8 deck links work here. For any other deck, paste the list in the Text tab.';
+}
+
 export async function importDeckLink(input, opts) {
   const link = recognizeDeckLink(input);
   if (!link) throw new Error('Not a Moxfield or MTGTop8 deck link');

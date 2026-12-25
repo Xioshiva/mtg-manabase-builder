@@ -297,3 +297,7 @@ td > .bar > .have, .key .have { background: var(--bar-have); }
   th, td { padding-inline: 7px; }
   th.n { min-width: 62px; }
 }
+
+.import-status { margin: 6px 0 0; }
+.import-status:empty { display: none; }
+.import-status.bad { color: var(--bad); }

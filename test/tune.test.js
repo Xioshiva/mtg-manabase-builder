@@ -87,7 +87,10 @@ test('swap suggestions fix an off-color manabase and never break the budget', as
   const held = await suggestSwaps(t, bad, { games: 400, quickGames: 200, locked: new Set(['mountain']) }, inlineSimulator);
   assert.ok(held.length && held.every((s) => t.cards[s.from].name !== 'Mountain'), 'locked lands stay');
 
-  const prices = { 'spirebluff canal': 2, 'thundering falls': 10, 'riverpyre verge': 5 };
+  const kept = await suggestSwaps(t, bad, { games: 400, quickGames: 200, show: 50, confirm: 50 }, inlineSimulator);
+  assert.ok(kept.every((s) => !t.cards[s.from].land.surveil), 'surveil lands stay');
+
+  const prices = { 'spirebluff canal': 10, 'thundering falls': 10, 'riverpyre verge': 5 };
   const now = landCost(t, t.start, prices).total;
   const opts = { games: 400, quickGames: 200, prices };
   for (const s of await suggestSwaps(t, t.start, { ...opts, limit: now }, inlineSimulator)) assert.ok(s.cost <= 0);

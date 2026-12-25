@@ -41,10 +41,10 @@ test('in analyze mode a locked tapped dual and a locked basic keep their counts 
   // Too few Plains and a tapped dual: without locks the search adds Plains and drops the dual.
   const model = azorius([real('Meticulous Archive', 4), basicLandDef('W', 2), basicLandDef('U', 18)]);
   const candidateCards = [scry('Hallowed Fountain')];
-  const free = await runAnalysis({ model, games: 400, candidateCards });
+  const free = await runAnalysis({ model, games: 400, candidateCards, keepUtility: false });
   assert.ok(count(free, 'Plains') > 2 && count(free, 'Meticulous Archive') < 4);
 
-  const r = await runAnalysis({ model, games: 400, candidateCards, lockedLands: ['meticulous archive', 'Plains'] });
+  const r = await runAnalysis({ model, games: 400, candidateCards, keepUtility: false, lockedLands: ['meticulous archive', 'Plains'] });
   assert.equal(count(r, 'Meticulous Archive'), 4);
   assert.equal(count(r, 'Plains'), 2);
   assert.ok(!touched(r, 'Meticulous Archive') && !touched(r, 'Plains'));
