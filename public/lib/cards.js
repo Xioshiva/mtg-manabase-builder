@@ -359,6 +359,8 @@ export function parseLand(face, producedFallback) {
   const modal = /when [^.\n]*enters untapped, choose one/.test(lower) && lower.match(/^• surveil (\d+)/m);
   if (modal && !land.surveil) { land.surveil = Number(modal[1]); land.surveilIfUntapped = true; }
   if (/when [^.]*enters[^.]*, return a land you control to its owner's hand/.test(lower)) land.bounce = true;
+  // Karoo, Coral Atoll: the same trade, worded "sacrifice it unless you return an untapped Plains".
+  if (/when [^.]*enters[^.]*, sacrifice it unless you return an untapped [a-z]+ you control to its owner's hand/.test(lower)) { land.bounce = true; land.etb = 'tapped'; }
   const sac = lower.match(/when [^.]*enters[^.]*, sacrifice (a|an|one|two|three) (untapped )?lands?/);
   if (sac) { land.sacrifice = num(sac[1]); land.sacrificeUntapped = !!sac[2]; }
   if (/when [^.]*enters[^.]*, add one mana of any color/.test(lower)) land.etbMana = ANY_COLOR;

@@ -445,13 +445,14 @@ function setCombo(text) {
 
 // Shows how the typed combo is understood, using the cards already looked up.
 function readCombo() {
-  const names = [...state.deck.commander, ...state.deck.main].filter((e) => !isBasicName(e.name));
+  const played = [...commandersOf(state.deck, FORMATS[$('format').value]), ...state.deck.main];
+  const names = played.filter((e) => !isBasicName(e.name));
   const chosen = $('comboCard').value;
   $('comboCard').innerHTML = names.length ? names.map((e) => e.name).sort((a, b) => a.localeCompare(b)).map((n) => `<option>${esc(n)}</option>`).join('') : '<option value="">Load a deck first</option>';
   if (names.some((e) => e.name === chosen)) $('comboCard').value = chosen;
   const combos = parseCombos($('combo').value);
   if (!combos.length) { $('comboRead').innerHTML = ''; return; }
-  const defs = [...state.deck.commander, ...state.deck.main].map((e) => ({ e, c: state.cards.get(cardKey(e.name)) })).filter((x) => x.c).map((x) => normalizeCard(x.c, x.e.count));
+  const defs = played.map((e) => ({ e, c: state.cards.get(cardKey(e.name)) })).filter((x) => x.c).map((x) => normalizeCard(x.c, x.e.count));
   if (!defs.length) return;
   const { pieces, problems } = resolveCombos(combos, defs);
   $('comboRead').innerHTML = comboPieces(pieces) + problems.map((p) => `<span class="bad">${esc(p)}</span>`).join('');

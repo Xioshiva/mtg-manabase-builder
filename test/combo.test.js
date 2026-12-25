@@ -167,3 +167,16 @@ test('the search improves the combo odds, never cuts a piece, and threads agree'
   assert.equal(curve.combo, null);
   assert.equal(curve.current.combo, undefined);
 });
+
+test('a combo can need two copies of a card, one already in play', () => {
+  const cards = [spell('A', '{1}', 8, '', 'Creature — Shapeshifter'), spell('Tutor', '{1}', 8, 'Search your library for a card, put that card into your hand, then shuffle.'), basicLandDef('U', 24), spell('Blank', '{9}', 20)];
+  const r = run(cards, 'A + A');
+  assert.equal(r.turns[0].win, 0);
+  assert.ok(r.turns[3].win > 0.5);
+});
+
+test('Karoo returns a land, like Simic Growth Chamber', () => {
+  const L = normalizeCard({ name: 'Karoo', type_line: 'Land', oracle_text: "This land enters tapped.\nWhen this land enters, sacrifice it unless you return an untapped Plains you control to its owner's hand.\n{T}: Add {C}{W}." }, 1).land;
+  assert.ok(L.bounce);
+  assert.equal(L.etb, 'tapped');
+});

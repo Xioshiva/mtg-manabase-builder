@@ -1,12 +1,13 @@
 # Manabase Builder
 
-Paste a Magic: The Gathering decklist, or a Moxfield or MTGTop8 deck link, and the builder does five things:
+Paste a Magic: The Gathering decklist, or a Moxfield or MTGTop8 deck link, and the builder does six things:
 
 1. **Recommends a land count** with Frank Karsten's formula, which uses average mana value, cheap card draw and spell/land double-faced cards.
 2. **Estimates the colored sources you need** in each color so every spell is castable on curve 90% of the time.
 3. **Simulates thousands of goldfish games** to test the manabase. The simulation handles London mulligans, land drops and lands that enter tapped. It casts card draw and selection spells (Opt, Consider, Stock Up, creatures that draw when they enter, loot effects) to dig for lands, and uses mana creatures and mana rocks once they are on the battlefield.
-4. **Searches for a better manabase**. It swaps basics and dual lands legal in your format one at a time and keeps each swap that does better in simulation. Lands that do more than make mana (creature lands, lands that draw or make tokens, graveyard hate) stay as they are, because the simulator can't judge what they're worth. Untick "Keep lands that do more than make mana" (or pass `--swap-utility`) to let the search replace them too. Lands you lock in the deck editor are never swapped.
+4. **Searches for a better manabase**. It swaps basics and dual lands legal in your format, one or two at a time, and keeps each swap that does better in simulation. It climbs from your own lands and from a from-scratch build, and keeps the better result. Lands that do more than make mana (creature lands, lands that draw or make tokens, graveyard hate) stay as they are, because the simulator can't judge what they're worth. Untick "Keep lands that do more than make mana" (or pass `--swap-utility`) to let the search replace them too. Lands you lock in the deck editor are never swapped.
 5. **Compares land counts** from two fewer to two more lands, looking at land drops, flood and mana spent.
+6. **Gives your combo's odds by turn**. Name the pieces, and it plays your cantrips, tutors and rituals to assemble them, says how often the combo is done by each turn, and can pick the lands that get there soonest.
 
 Standard, Pioneer, Modern, Duel Commander and Commander are supported (see `public/lib/formats.js`).
 
@@ -58,7 +59,41 @@ node cli.js "https://www.mtgtop8.com/event?e=<event>&d=<deck>&f=ST"   # import f
 node cli.js test/fixtures/izzet.txt --cards test/fixtures/cards.json   # offline sample
 ```
 
+Combo odds on the command line (repeat `--combo` for a deck with several):
+
+```
+node cli.js mydeck.txt --combo "Thassa's Oracle + Demonic Consultation / Tainted Pact" --turns 8
+node cli.js mydeck.txt --combo "..." --for curve   # report the odds, but pick lands for the curve
+```
+
 Tests: `npm test`
+
+## Combo odds
+
+Open **Combo** under the deck and pick the pieces, or type them: one combo per line, ` + ` between pieces, ` / ` between cards that can fill the same spot.
+
+```
+Thassa's Oracle + Demonic Consultation / Tainted Pact
+early: Deceiver Exarch / Pestermite + Splinter Twin
+Show and Tell + hand: Emrakul, the Aeons Torn
+Devoted Druid + Vizier of Remedies + {3}
+```
+
+Instants, sorceries and cards that win as they enter (Thassa's Oracle) are cast on the winning turn. Other permanents may be cast on any turn before it. To change that, put a word in front of a piece: `early:` for one that must have been in play since an earlier turn, `now:` for one that must be cast on the winning turn, `hand:` for one that only has to be in hand. Mana symbols are extra mana needed on the winning turn. The page shows how it read each piece.
+
+For each turn you get two numbers: how often the combo is **completed** by then (every piece there, and the mana and colors to cast what is left on the same turn), and how often every **piece was found**. A wide gap between them is a mana problem; two low numbers mean the deck needs more pieces, tutors or cantrips.
+
+How the bot plays for a combo:
+
+- It mulligans seven- and six-card hands that have no piece, tutor or card that digs, on top of the usual land rule.
+- Each turn it plays a land and wins if it can, casting rituals (Dark Ritual, Simian Spirit Guide) or a tutor for the last piece on the way. Otherwise it casts mana sources while it is short of mana, tutors for a missing piece, pieces that can wait in play, and cards that dig.
+- Tutors are read from their rules text: what they can find (type, color, mana value, power or toughness), and whether the card goes to your hand, on top of the library (Vampiric Tutor) or into play (Chord of Calling, which pays for X). Transmute, typecycling and cycling work from the hand. Summoner's Pact is only used on the winning turn.
+- With two pieces missing and mana to spare, it holds a tutor until it knows which piece it draws. A tutor gets the piece with the fewest copies left.
+- Scry, surveil, Ponder and Brainstorm keep missing pieces, tutors and lands it needs, and send the rest away.
+
+When the search picks lands for the combo it maximizes the average of the "completed" odds over the turns you look at, so both faster and more reliable count. The rest of the deck is ignored, which is why the page still shows how it casts on curve.
+
+There is no opponent: nothing is countered, discarded or destroyed. Read the odds as the best case. Combos that go through the graveyard (Reanimate, Underworld Breach), delve, storm counts and tutors that need an activated ability (Survival of the Fittest, Wishclaw Talisman) aren't modelled.
 
 ## Tested on real decks
 
@@ -86,7 +121,9 @@ The builder uses two methods together:
 - **Exact probability math** (the hypergeometric distribution, as in Karsten's articles) gives the instant baseline for land count and colored sources. It's exact but can't model mulligans, tapped lands or draw spells.
 - **Monte Carlo simulation** plays the deck out game by game, so it handles everything the bot knows how to do. Its error shrinks with more games: every number is shown with a 95% margin of error (±). At 10,000 games the headline numbers are good to within about ±0.4 points and single spells to about ±1 to 1.5 points. Use 50,000 when two manabases are close. Because spells in the same game share the same lands, the headline margins are measured from the spread across 20 batches of games instead of assuming each spell is independent.
 
-The two manabases you compare play the same shuffled games, so the difference between them is more precise than either ± alone. The search screens swaps on one set of games and confirms them on another, and it only accepts a swap that wins by more than the noise.
+The two manabases you compare play the same shuffled games: every game has its own seed, and changing a land changes only that card's place in the library. So the difference between them is several times more precise than either ± alone. The search screens swaps on one set of games, confirms them on another, and only accepts a swap that wins by more than twice the error of that paired difference.
+
+The tests check the simulator against exact probabilities where those exist: two-piece combos, tutors, and combos that need two colors of mana all match the hypergeometric numbers.
 
 Simulations run on every CPU thread your computer has (up to 16 in the browser, 64 on the command line). Each batch of games has its own fixed shuffle seed, and the search stops after a set number of steps rather than after a set time, so the numbers and the suggested lands are exactly the same whether they run on one thread or sixteen; only the speed changes.
 
@@ -144,6 +181,7 @@ These mana pieces, common in Commander, are understood in every format:
 - Card data from Scryfall must be reachable from your browser. Decks from MTGTop8 use the same names as Scryfall, including double-faced cards written as "Front/Back".
 - Draw effects are read from rules text. Check the "Draw and selection spells" table to see what was detected. Draws that depend on the opponent, on sacrificing something, or on which colors paid for the spell aren't counted; the notes list them.
 - The search only values mana. It can't tell how good a creature land or a utility land is, which is why it keeps them by default.
+- Outside combo mode, tutors find a land when you are short of them and otherwise the most expensive spell you can cast next turn. Tutors that cost X or a sacrifice are cast without finding anything.
 - Modal spells with a draw mode always use that mode.
 - Mana that depends on the board isn't counted: devotion (Nykthos), the Tron bonus (each Urza's land makes one {C}), Ugin's Labyrinth's exiled card, cascade, and life paid for Phyrexian mana.
 - Amulet of Vigor's untap isn't modelled: lands that enter tapped stay tapped.

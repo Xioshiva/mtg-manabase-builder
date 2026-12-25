@@ -1119,7 +1119,7 @@ export function simulateChunks(model, opts, from, to) {
       const costs = s.costs.map((ci) => ({ cost: effectiveCost(defs[ci], -1), kind: defs[ci].spell.kind }));
       if (s.line.mana) costs.push({ cost: s.line.mana, kind: 'ability' });
       if (!s.missing.length) { if (payable(costs, s.held)) return s; continue; }
-      const w = s.missing[0], need = s.line.needs.find((n) => n.ci === w && !(n.mode === 'any' && perms.some((p) => p.def === defs[w])));
+      const w = s.missing[0], need = s.line.needs.find((n) => n.ci === w);
       if (!defs[w].spell || !lib.includes(w)) continue;
       const tried = new Set();
       for (const ci of hand) {
@@ -1174,14 +1174,20 @@ export function simulateChunks(model, opts, from, to) {
       seen.add(ci);
       const d = defs[ci], sp = d.spell;
       const inHand = i < hand.length;
+      const useFromHand = (then) => (pay, srcs) => {
+        tapFor(pay, srcs, 'ability');
+        perms = perms.filter((x) => !(x.isTreasure && x.tapped));
+        hand.splice(i, 1);
+        then();
+      };
       const needed = plan.held.has(ci) && hand.filter((x) => x === ci).length <= plan.held.get(ci);
       if (inHand && !needed) {
         for (const a of d.fromHand || NONE) {
           if (a.find && !topSet) {
             const t = bestTarget(a.find);
-            if (t !== null) consider(68, a.cost, 'ability', () => { hand.splice(i, 1); search(a.find, t); }, true);
+            if (t !== null) consider(68, a.cost, 'ability', useFromHand(() => search(a.find, t)), true);
           }
-          if (a.draw && missing && worth(ci, true) < 40) consider(30, a.cost, 'ability', () => { hand.splice(i, 1); drawCards(a.draw); });
+          if (a.draw && missing && worth(ci, true) < 40) consider(30, a.cost, 'ability', useFromHand(() => drawCards(a.draw)));
         }
       }
       if (!sp || sp.noCost) return;
@@ -1217,8 +1223,7 @@ export function simulateChunks(model, opts, from, to) {
     });
     if (needLand() && !landsInHand() && (!best || best.score < 72) && !topSet && landcycle() !== null) return true;
     if (!best) return false;
-    if (best.act.length) best.act(best.pay, best.srcs);
-    else { tapFor(best.pay, best.srcs, 'ability'); best.act(); perms = perms.filter((x) => !(x.isTreasure && x.tapped)); }
+    best.act(best.pay, best.srcs);
     return true;
   }
 
