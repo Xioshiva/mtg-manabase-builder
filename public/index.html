@@ -9,6 +9,7 @@
 <body>
   <header>
     <h1>Manabase Builder</h1>
+    <nav class="pages" aria-label="Pages"><a href="./" aria-current="page">Build</a><a href="tune.html">Tune</a></nav>
     <p class="sub">Paste a decklist. It suggests a land count and color split, then plays thousands of goldfish games (mulligans, land drops, cantrips and card draw) to check it. Name a combo to see how fast the deck finds it.</p>
   </header>
   <main>
@@ -117,6 +118,7 @@
       <p id="budgetHint" class="hint budget-hint">A land budget is the most the whole suggested manabase may cost. Prices are Scryfall's, for each land's cheapest printing; basics are free.</p>
       <div class="actions">
         <button id="run">Analyze</button>
+        <a class="button secondary" href="tune.html">Tune by hand</a>
         <button id="sample" class="secondary">Load sample deck</button>
         <span id="status" role="status"></span>
       </div>

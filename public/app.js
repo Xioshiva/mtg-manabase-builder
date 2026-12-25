@@ -1,39 +1,16 @@
 import { parseDecklist, cardKey, formatDecklist, changeCount, replaceLands } from './lib/decklist.js';
-import { fetchCollection, searchLands, trimCard, landPrices, fetchPrices } from './lib/scryfall.js';
 import { FORMATS } from './lib/formats.js';
 import { normalizeCard, isBasicName } from './lib/cards.js';
-import { colorDemand } from './lib/sim.js';
-import { COLOR_ORDER } from './lib/mana.js';
 import { recognizeDeckLink } from './lib/importers.js';
 import { buildModel, runAnalysis, commandersOf } from './lib/analysis.js';
-import { createSimPool } from './lib/pool.js';
 import { createDeckStore } from './lib/deckstore.js';
 import { parseCombos, resolveCombos } from './lib/combo.js';
 import { parseBudget, formatMoney } from './lib/budget.js';
 import { landOptions, landsForColor } from './lib/lands.js';
 import { renderEditor, bindEditor, isLandCard } from './editor.js';
+import { SAMPLE, getCards, cachedCards, notOnScryfall, deckColorsOf, legalLands, pricedLands, pct, esc, pips, THREADS, startPool } from './shared.js';
 
 const $ = (id) => document.getElementById(id);
-const CACHE_KEY = 'manabase-card-cache-v3'; // v3 keeps power and toughness
-try { for (const v of [1, 2]) localStorage.removeItem(`manabase-card-cache-v${v}`); } catch {}
-const SAMPLE = `Deck
-4 Opt
-4 Consider
-2 Sleight of Hand
-2 Stock Up
-2 Quick Study
-4 Cloudkin Seer
-4 Shock
-4 Lightning Strike
-4 Slickshot Show-Off
-2 Glorybringer
-2 Izzet Charm
-2 Sink into Stupor
-8 Island
-6 Mountain
-4 Spirebluff Canal
-4 Thundering Falls
-2 Riverpyre Verge`;
 
 for (const f of Object.values(FORMATS)) {
   const o = document.createElement('option');
@@ -42,100 +19,14 @@ for (const f of Object.values(FORMATS)) {
   $('format').append(o);
 }
 
-function loadCache() {
-  try { return JSON.parse(localStorage.getItem(CACHE_KEY) || '{}'); } catch { return {}; }
-}
-function saveCache(cache) {
-  try { localStorage.setItem(CACHE_KEY, JSON.stringify(cache)); } catch {}
-}
-
-// Names Scryfall didn't know this visit, so they aren't asked for again (cardKey).
-const notOnScryfall = new Set();
-
-async function getCards(names) {
-  let cache = loadCache();
-  const missing = [...new Set(names.filter((n) => !cache[cardKey(n)] && !notOnScryfall.has(cardKey(n))))];
-  if (missing.length) {
-    const msg = `Fetching ${missing.length} card${missing.length === 1 ? '' : 's'} from Scryfall…`;
-    setStatus(msg);
-    try {
-      const res = await fetchCollection(missing);
-      // Re-read: another lookup may have saved cards while this one waited.
-      cache = loadCache();
-      for (const [k, c] of res.cards) cache[k] = trimCard(c);
-      for (const n of res.notFound) notOnScryfall.add(cardKey(n));
-      saveCache(cache);
-    } finally {
-      if ($('status').textContent === msg) setStatus('');
-    }
-  }
-  const map = new Map();
-  for (const n of names) if (cache[cardKey(n)]) map.set(cardKey(n), cache[cardKey(n)]);
-  return { map, notFound: names.filter((n) => notOnScryfall.has(cardKey(n))) };
-}
-
-// The cards this browser already has, without asking Scryfall.
-function cachedCards(names) {
-  const cache = loadCache();
-  const map = new Map();
-  for (const n of names) if (cache[cardKey(n)]) map.set(cardKey(n), cache[cardKey(n)]);
-  return map;
-}
-
-// Saves Scryfall cards we already have (the legal land search) so adding one needs no lookup.
-function addToCache(cards) {
-  const cache = loadCache();
-  for (const c of cards) {
-    cache[cardKey(c.name)] ??= c;
-    for (const f of c.card_faces || []) cache[cardKey(f.name)] ??= c;
-  }
-  saveCache(cache);
-}
-
-function deckColorsOf(entries, map) {
-  const defs = entries.map((e) => map.get(cardKey(e.name))).filter(Boolean).map((c) => normalizeCard(c, 1));
-  const demand = colorDemand(defs);
-  return COLOR_ORDER.filter((c) => demand[c] > 0);
-}
-
-// The duals and fetches legal in the format for the deck's colors (cached for the session).
-async function legalLands(format, colors) {
-  const key = `manabase-lands-v4-${format.legalityKey}-${colors.join('')}`;
-  let lands = null;
-  try { lands = JSON.parse(sessionStorage.getItem(key) || 'null'); } catch {}
-  if (!lands) {
-    lands = landOptions(await searchLands(colors, format.legalityKey), colors, format).map((o) => trimCard(o.card));
-    try { sessionStorage.setItem(key, JSON.stringify(lands)); } catch {}
-    addToCache(lands);
-  }
-  return lands;
-}
-
-// The same lands with the price of their cheapest printing: { lands, prices }. `own` are the
-// deck's lands, which may not be among them. Prices are kept for the session.
-async function pricedLands(format, colors, own, currency) {
-  const key = `manabase-prices-v1-${format.legalityKey}-${colors.join('')}-${currency}`;
-  let saved = null;
-  try { saved = JSON.parse(sessionStorage.getItem(key) || 'null'); } catch {}
-  if (!saved) {
-    saved = { lands: [], prices: {} };
-    if (colors.length > 1) {
-      const lands = landOptions(await searchLands(colors, format.legalityKey, { currency }), colors, format).map((o) => o.card);
-      saved = { lands: lands.map(trimCard), prices: landPrices(lands, currency) };
-    }
-  }
-  const missing = own.filter((n) => !(cardKey(n) in saved.prices));
-  // null marks a land Scryfall has no price for, so it isn't asked for again.
-  if (missing.length) saved.prices = { ...saved.prices, ...Object.fromEntries(missing.map((n) => [cardKey(n), null])), ...await fetchPrices(missing, currency) };
-  try { sessionStorage.setItem(key, JSON.stringify(saved)); } catch {}
-  return saved;
-}
-
 function setStatus(text) { $('status').textContent = text; }
+// Shows a card lookup, and clears it afterwards unless something else was written meanwhile.
+let lookupText = '';
+function lookupStatus(text) {
+  if (text || $('status').textContent === lookupText) setStatus(text);
+  lookupText = text;
+}
 
-const pct = (x) => (x * 100).toFixed(1) + '%';
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const pips = (colors) => [...colors].map((c) => `<span class="pip ${c}">${c}</span>`).join('');
 const cls = (x) => (x >= 0.9 ? 'ok' : x >= 0.8 ? 'meh' : 'bad');
 
 function delta(a, b, fmt = pct, invert = false) {
@@ -334,21 +225,6 @@ function render(r) {
   $('results').innerHTML = html.join('');
 }
 
-// Simulations run on one worker per CPU thread (at most 16; each simulation has only 20
-// chunks to share out); the page itself only hands out the work and adds up the results.
-const THREADS = Math.max(1, Math.min(navigator.hardwareConcurrency || 4, 16));
-function startPool() {
-  return createSimPool({
-    size: THREADS,
-    spawn(onMessage, onError) {
-      const w = new Worker(new URL('./sim-worker.js', import.meta.url), { type: 'module' });
-      w.onmessage = (e) => onMessage(e.data);
-      w.onerror = (e) => { e.preventDefault(); onError(new Error(e.message || 'a simulation worker failed to start')); };
-      return { post: (msg) => w.postMessage(msg), terminate: () => w.terminate() };
-    },
-  });
-}
-
 let pool = null;
 let runId = 0; // a newer run makes an older one's results stale
 async function run() {
@@ -372,7 +248,7 @@ async function run() {
   try {
     const commanders = commandersOf(parsed, format);
     const names = [...parsed.main, ...commanders].map((c) => c.name);
-    const { map } = await getCards(names);
+    const { map } = await getCards(names, lookupStatus);
     let candidateCards = [], prices = null;
     if (limit !== null) {
       setStatus('Looking up land prices…');
@@ -554,7 +430,7 @@ async function refresh() {
   drawEditor();
   let cards = state.cards;
   try {
-    cards = (await getCards(names)).map;
+    cards = (await getCards(names, lookupStatus)).map;
   } catch (err) {
     if (id === refreshId) setStatus(`Couldn't reach Scryfall for card data (${err.message}).`);
   }
@@ -727,19 +603,32 @@ $('downloadDeck').addEventListener('click', () => {
 });
 
 // Start where the last visit left off.
+function restore() {
+  try {
+    const f = localStorage.getItem('manabase-format');
+    if (f && FORMATS[f]) $('format').value = f;
+    state.locks = new Set(JSON.parse(localStorage.getItem('manabase-locks') || '[]'));
+    $('deck').value = localStorage.getItem('manabase-deck') || '';
+    setCombo(localStorage.getItem('manabase-combo') || '');
+    const money = JSON.parse(localStorage.getItem('manabase-budget') || '{}');
+    $('budget').value = money.limit || '';
+    $('currency').value = money.currency === 'usd' ? 'usd' : 'eur';
+    $('owned').checked = !!money.owned;
+  } catch {}
+  budgetState();
+  state.deck = parseDecklist($('deck').value);
+  if (state.deck.main.length) refresh(); else drawEditor();
+}
 listSaved();
-try {
-  const f = localStorage.getItem('manabase-format');
-  if (f && FORMATS[f]) $('format').value = f;
-  state.locks = new Set(JSON.parse(localStorage.getItem('manabase-locks') || '[]'));
-  $('deck').value = localStorage.getItem('manabase-deck') || '';
-  setCombo(localStorage.getItem('manabase-combo') || '');
-  const money = JSON.parse(localStorage.getItem('manabase-budget') || '{}');
-  $('budget').value = money.limit || '';
-  if (money.currency === 'usd') $('currency').value = 'usd';
-  $('owned').checked = !!money.owned;
-} catch {}
-budgetState();
-state.deck = parseDecklist($('deck').value);
+restore();
 showView(state.deck.main.length ? 'cards' : 'text');
-if (state.deck.main.length) refresh();
+
+// The Tune page changes the same deck: pick that up in another tab, and after the Back button.
+const SHARED_KEYS = ['manabase-deck', 'manabase-format', 'manabase-combo', 'manabase-budget'];
+let restoring = null;
+window.addEventListener('storage', (e) => {
+  if (!SHARED_KEYS.includes(e.key)) return;
+  clearTimeout(restoring);
+  restoring = setTimeout(restore, 50);
+});
+window.addEventListener('pageshow', (e) => { if (e.persisted) restore(); });

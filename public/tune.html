@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tune – Manabase Builder</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="tune">
+  <header>
+    <h1>Manabase Builder</h1>
+    <nav class="pages" aria-label="Pages"><a href="./">Build</a><a href="tune.html" aria-current="page">Tune</a></nav>
+    <p class="sub">Change your lands one at a time and watch the odds move. Every version plays the same shuffled games, so what you see is the land and not luck.</p>
+  </header>
+  <main>
+    <section class="panel deckbar">
+      <div class="controls">
+        <label>Deck <select id="savedDecks"></select></label>
+        <label>Format <select id="format"></select></label>
+        <label>Play / draw
+          <select id="play"><option value="both">Both (half each)</option><option value="play">On the play</option><option value="draw">On the draw</option></select>
+        </label>
+        <label>Games
+          <select id="games"><option value="10000">10,000</option><option value="50000">50,000 (most precise)</option></select>
+        </label>
+        <label>Land budget
+          <span class="money"><input id="budget" type="text" inputmode="decimal" placeholder="no limit">
+          <select id="currency" aria-label="Currency"><option value="eur">€</option><option value="usd">$</option></select></span>
+        </label>
+        <label class="check"><input id="owned" type="checkbox"> I own the lands in my list, only count new ones</label>
+      </div>
+      <details id="comboBox" class="combo">
+        <summary>Combo <span class="hint">also show how often it is done by each turn</span></summary>
+        <textarea id="combo" rows="2" spellcheck="false" aria-label="Combos, one per line" placeholder="Thassa's Oracle + Demonic Consultation / Tainted Pact"></textarea>
+        <div id="comboRead" class="hint combo-read" aria-live="polite"></div>
+        <div class="controls"><label>Turns to look at
+          <select id="comboTurns"><option>6</option><option selected>8</option><option>10</option><option>12</option></select>
+        </label></div>
+      </details>
+      <div id="problems"></div>
+    </section>
+    <section id="empty" class="panel" hidden>
+      <h2>No deck yet</h2>
+      <p>Paste or import a deck on the <a href="./">Build</a> page, open a saved deck above, or try the sample.</p>
+      <button id="sample">Load sample deck</button>
+    </section>
+    <div id="bench" class="bench" hidden>
+      <div>
+        <section class="panel">
+          <h2 id="landsTitle">Lands</h2>
+          <div id="sources"></div>
+          <div id="lands"></div>
+          <form id="addLand" class="row addcard">
+            <input id="addName" type="text" list="landList" placeholder="Add a land by name" aria-label="Add a land by name" autocomplete="off">
+            <datalist id="landList"></datalist>
+            <button class="secondary">Add</button>
+          </form>
+          <p id="addHint" class="hint tip" role="status"></p>
+          <div id="cost"></div>
+          <details class="spells"><summary>Spells <span class="hint">change these too, to try more or fewer lands</span></summary><div id="spells"></div></details>
+          <div class="actions">
+            <button id="use">Use in my deck</button>
+            <button id="undo" class="secondary">Undo</button>
+            <button id="reset" class="secondary">Back to my list</button>
+          </div>
+        </section>
+      </div>
+      <div>
+        <section class="panel">
+          <h2>Odds <span id="status" class="hint" role="status"></span></h2>
+          <div id="odds"></div>
+        </section>
+        <section class="panel">
+          <h2>Best next swap</h2>
+          <div class="controls">
+            <label id="goalLabel">Look for lands that
+              <select id="goal"><option value="combo">complete the combo soonest</option><option value="curve">cast every spell on curve</option></select>
+            </label>
+            <button id="suggest" class="secondary">Find swaps</button>
+            <span id="swapStatus" class="muted" role="status"></span>
+          </div>
+          <div id="swaps"></div>
+        </section>
+        <section class="panel">
+          <h2>Versions</h2>
+          <div id="versions"></div>
+          <button id="keep" class="secondary">Keep this version</button>
+        </section>
+        <section class="panel"><details id="spellOdds"><summary><h2>Each spell on curve</h2></summary><div id="spellTable"></div></details></section>
+      </div>
+    </div>
+    <img id="preview" class="preview" alt="" hidden>
+  </main>
+  <footer>Card data from <a href="https://scryfall.com" target="_blank" rel="noopener">Scryfall</a>. Not affiliated with Wizards of the Coast.</footer>
+  <script type="module" src="tune.js"></script>
+</body>
+</html>

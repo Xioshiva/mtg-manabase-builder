@@ -1,6 +1,6 @@
 # Manabase Builder
 
-Paste a Magic: The Gathering decklist, or a Moxfield or MTGTop8 deck link, and the builder does seven things:
+Paste a Magic: The Gathering decklist, or a Moxfield or MTGTop8 deck link, and the builder does eight things:
 
 1. **Recommends a land count** with Frank Karsten's formula, which uses average mana value, cheap card draw and spell/land double-faced cards.
 2. **Estimates the colored sources you need** in each color so every spell is castable on curve 90% of the time.
@@ -9,6 +9,7 @@ Paste a Magic: The Gathering decklist, or a Moxfield or MTGTop8 deck link, and t
 5. **Compares land counts** from two fewer to two more lands, looking at land drops, flood and mana spent.
 6. **Gives your combo's odds by turn**. Name the pieces, and it plays your cantrips, tutors and rituals to assemble them, says how often the combo is done by each turn, and can pick the lands that get there soonest.
 7. **Builds on a budget**. Set the most your lands may cost, in euros or dollars, and it finds the best manabase that fits.
+8. **Lets you tune by hand**. On the Tune page you add and remove lands and see the odds, the combo and the price change at once.
 
 Standard, Pioneer, Modern, Duel Commander and Commander are supported (see `public/lib/formats.js`).
 
@@ -19,6 +20,8 @@ You need Node 18 or newer. There are no dependencies to install.
 ```
 node server.js          # then open http://localhost:5173
 ```
+
+On Windows you can also double-click `Start Manabase Builder.cmd`. It starts the app and opens the Tune page. Keep its window open while you use the page. `node server.js --open` does the same on any system.
 
 Your browser fetches card data from Scryfall and caches it locally.
 
@@ -47,6 +50,19 @@ Once a deck is loaded, the Cards tab shows every card with its picture, grouped 
 - **Use these lands in my list**, under the suggested manabase, swaps your lands for the suggested ones. It asks first if you changed the deck after the analysis.
 - **Sideboard, Companion and Maybeboard** sections from your list are shown under the main deck and kept when the list is rewritten. Only the main deck (and commander) is simulated.
 - **Save** keeps the deck, its format and its locked lands in this browser under the name you give it. Open it again from the Saved decks menu. **Download .txt** saves the list as a file.
+
+### Tuning by hand
+
+The **Tune** page (http://localhost:5173/tune.html) works on the deck that is open on the Build page, or on a saved deck you pick there.
+
+- **− and +** change a land. The colored sources and the price change at once, a quick 2,000-game result follows, and then the full number of games.
+- **Add a land by name** offers every land legal in the format for the deck's colors, one-color and utility lands included, with its price.
+- **Better, Worse or Too close to call** compares what you have now with your own list, or with any version you pick. Both play the same shuffled games. A difference under twice its error counts as too close to call.
+- **Combo** and **Land budget** are the same settings as on the Build page and move along with every change.
+- **Find swaps** tries every single swap of one land for another and lists the ones that clearly help, within your budget. When you are over the budget it lists the swaps that save real money for the least loss. It doesn't take out lands you locked on the Build page, or lands that do more than make mana. Analyze on the Build page searches deeper: it also tries pairs of swaps.
+- **Keep this version** remembers the lands so you can compare or reopen them. Versions stay in this browser until you change the deck on the Build page or open another one.
+- **Use in my deck** writes the lands to the deck on the Build page.
+- To try more or fewer lands, open **Spells** and change those too. While the deck is short of cards, the empty slots are played as a blank two-mana spell, so the deck keeps its size.
 
 Command line version:
 
@@ -233,7 +249,10 @@ public/lib/optimize.js   manabase search, land count sweep
 public/lib/budget.js     what a manabase costs and whether it fits a budget
 public/lib/analysis.js   puts it all together
 public/lib/formats.js    format rules (add new formats here)
-public/app.js            the web page
+public/lib/tune.js       versions of a deck, their cost, and the best single swaps
+public/app.js            the Build page
+public/tune.js           the Tune page (tune.html)
+public/shared.js         card data, prices and simulation threads for both pages
 public/editor.js         the card view of the deck (+/−, locks, dual lands)
 public/sim-worker.js     one simulation thread for the web page
 cli.js, server.js        command line tool and static server

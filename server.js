@@ -1,5 +1,6 @@
 // Tiny static file server: `node server.js`, then open http://localhost:5173
 // (or http://manabuilder once `node scripts/hostname.js add` has set the name up).
+import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
@@ -38,7 +39,25 @@ const app = async (req, res) => {
   }
 };
 
-createServer(app).listen(port, () => console.log(`Manabase builder running at http://localhost:${port}`));
+// `--open` (what "Start Manabase Builder.cmd" uses) opens the Tune page in the default browser.
+const openPage = () => {
+  if (!process.argv.includes('--open')) return;
+  const page = `http://localhost:${port}/tune.html`;
+  const [cmd, ...args] = { win32: ['cmd', '/c', 'start', '', page], darwin: ['open', page] }[process.platform] ?? ['xdg-open', page];
+  spawn(cmd, args, { stdio: 'ignore', detached: true }).on('error', () => console.log(`Open ${page} in your browser`)).unref();
+};
+
+createServer(app)
+  .on('error', (err) => {
+    if (err.code !== 'EADDRINUSE') throw err;
+    console.log(`Port ${port} is in use. If that is the manabase builder, it is already running at http://localhost:${port}`);
+    openPage();
+    process.exitCode = 1;
+  })
+  .listen(port, () => {
+    console.log(`Manabase builder running at http://localhost:${port} (tune lands at http://localhost:${port}/tune.html)`);
+    openPage();
+  });
 
 // With the name set up, also answer on port 80 so http://manabuilder needs no port number.
 if (await nameIsSetUp()) {

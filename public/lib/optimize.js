@@ -176,15 +176,20 @@ export async function optimizeLands(model, opts = {}) {
   return { cards, startScore: start, finalScore: score(current) };
 }
 
+// A colorless two-mana spell that stands in for a card that was taken out.
+export function fillerSpell() {
+  return {
+    name: '(filler spell)', filler: true, count: 0, land: null, mdfcLand: null, notes: [],
+    spell: { cost: { generic: 2, pips: [], twobrid: [], x: 0 }, cmc: 2, isCreature: true, effect: null },
+  };
+}
+
 // Re-run the deck with a few more or fewer lands. Extra lands replace the most
 // expensive spell; fewer lands are replaced by a colorless two-mana filler spell.
 export async function landCountSweep(model, deltas, opts = {}) {
   const tried = [];
   const wantLands = landsWanted(model.cards);
-  const filler = {
-    name: '(filler spell)', filler: true, count: 0, land: null, mdfcLand: null, notes: [],
-    spell: { cost: { generic: 2, pips: [], twobrid: [], x: 0 }, cmc: 2, isCreature: true, effect: null },
-  };
+  const filler = fillerSpell();
   const base = [...cloneCards(model.cards), filler];
   // For a combo deck, cut a card that does nothing for the combo if there is one.
   const pieces = new Set((opts.comboOpts?.combo.lines ?? []).flatMap((l) => l.needs.map((n) => n.ci)));
