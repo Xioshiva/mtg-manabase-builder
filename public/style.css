@@ -57,6 +57,18 @@ td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
 footer { padding: 24px 16px 40px; font-size: 13px; }
 a { color: var(--accent); }
 
+/* Combo */
+.combo { margin-top: 14px; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+.combo summary { cursor: pointer; font-weight: 600; }
+.combo textarea { min-height: 70px; margin-top: 8px; }
+.combo select#comboCard { margin-top: 0; flex: 1 1 200px; min-width: 0; }
+.combo-read, .combo-help { margin: 6px 0 0; font-size: 13px; }
+.combo-read .bad { display: block; }
+.combo-help summary { font-weight: normal; }
+.odds td.wide { width: 45%; min-width: 120px; }
+.odds .bar { height: 12px; }
+.odds .bar .have { background: var(--accent); opacity: .3; }
+
 /* Saved decks and the deck editor */
 .saved { margin-bottom: 14px; }
 .row { display: flex; gap: 8px; margin-top: 4px; flex-wrap: wrap; align-items: center; }

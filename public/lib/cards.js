@@ -424,12 +424,20 @@ export function parseDrawEffect(oracleText, typeLine, notes = []) {
     draw: 0, scry: 0, surveil: 0, look: 0, lookPerLand: false, take: 0, takeFilter: null,
     discard: 0, discardFirst: false, discardOrCreature: false, delayedDiscard: 0, selectFirst: false,
     rummage: 0, // "discard up to N cards, then draw that many"
+    putBack: 0, // Brainstorm: "then put two cards from your hand on top of your library"
+    arrange: 0, mayShuffle: false, // Ponder: look at the top N, put them back in any order
+    delayedDraw: 0, // Mishra's Bauble, Portent: drawn at the beginning of the next turn's upkeep
+    reveal: false, // Abundant Harvest: the next land or the next nonland, your choice
+    toPlay: false, takeMaxMv: null, // Collected Company: the cards found go onto the battlefield
     impulse: 0, // "mill/exile the top N cards; you may play them this turn" (impulseNext: until the end of next turn)
   };
   let modesCount = false;
+  // "As an additional cost to cast this spell, discard a card" (Thrill of Possibility).
+  const pitch = oracleText.toLowerCase().match(/as an additional cost to cast this spell, discard (a|an|one|two|three) cards?\b/);
   for (const raw of stripReminder(oracleText).split('\n')) {
     let l = raw.toLowerCase().trim();
     if (!l) continue;
+    if (/^\{t\}, sacrifice [^:]*:.*\bdraw a card at the beginning of the next turn's upkeep/.test(l)) { eff.delayedDraw++; continue; }
     if (/^[•●]/.test(l)) {
       if (!modesCount) continue;
     } else {
@@ -447,7 +455,14 @@ export function parseDrawEffect(oracleText, typeLine, notes = []) {
       || l.match(/\btarget player draws (a|an|one|two|three|four|five|x|\d+) cards?\b/);
     const scry = l.match(/\bscry (\d+)/);
     const surveil = l.match(/\bsurveil (\d+)/);
-    if (draw) eff.draw += num(draw[1]);
+    const later1 = draw && /^[^.]*at the beginning of (?:the next turn's|your next) upkeep/.test(l.slice(draw.index + draw[0].length));
+    if (later1) eff.delayedDraw += num(draw[1]);
+    else if (draw) eff.draw += num(draw[1]);
+    const back = l.match(/\bput (a|an|one|two|three) cards? from your hand on (?:the )?top of your library/);
+    if (draw && back) eff.putBack += num(back[1]);
+    if (/reveal cards from the top of your library until you reveal a card of the chosen kind/.test(l)) eff.reveal = true;
+    const arrange = l.match(/look at the top (\w+) cards of (?:your|target player's) library, then put them back in any order/);
+    if (arrange) { eff.arrange = num(arrange[1]); eff.mayShuffle = /\bmay (?:shuffle|have that player shuffle)/.test(l); }
     if (draw && draw[1] === 'x') notes.push("Draws X cards, where X depends on the game, so the simulator doesn't count it");
     if (scry) eff.scry += Number(scry[1]);
     if (surveil) eff.surveil += Number(surveil[1]);
@@ -455,17 +470,21 @@ export function parseDrawEffect(oracleText, typeLine, notes = []) {
     if (draw && sel < draw.index) eff.selectFirst = true;
     if (!draw && (scry || surveil)) eff.selectFirst = true;
 
-    const look = l.match(/look at the top (\w+) cards of your library/)
+    const look = arrange ? null : l.match(/look at the top (\w+) cards of your library/)
       || (/from among them into your hand/.test(l) ? l.match(/reveal the top (\w+) cards of your library/) : null);
     if (look) {
       eff.look = num(look[1]);
       eff.lookPerLand = look[1] === 'x' && /where x is the number of lands you control/.test(l);
       const rest = l.slice(look.index);
       const ofThem = rest.match(/put (?:up to )?(one|two|three|a|an) of (?:them|those cards) into your hand/);
-      const take = ofThem ? null : rest.match(/(?:put|reveal) (up to (?:one|two)|one|two|a|an|any number of) ([a-z ]*?)cards?(?: from among them)?(?: and put (?:it|them))? into your hand/)
-        || rest.match(/(?:put|reveal) (up to (?:one|two)|one|two|a|an) ([a-z ]*?)cards? from among (?:them|those cards)/);
+      const take = ofThem ? null : rest.match(/(?:put|reveal) (up to (?:one|two)|one|two|a|an|any number of) ([a-z ,]*?)cards?(?: from among them)?(?: and put (?:it|them))? into your hand/)
+        || rest.match(/(?:put|reveal) (up to (?:one|two)|one|two|a|an) ([a-z ,]*?)cards? from among (?:them|those cards)/);
       eff.take = ofThem ? num(ofThem[1]) : take ? Math.max(1, num(take[1].replace('up to ', ''))) : 1;
       eff.takeFilter = takeFilter(take ? take[2] : '');
+      // Collected Company: "put up to two creature cards with mana value 3 or less from among them onto the battlefield".
+      const play = !/into your hand/.test(rest) && rest.match(/put (?:up to )?(one|two|three|a|an) ([a-z ,]*?)cards?(?: with mana value (\d+) or less)? from among them onto the battlefield/);
+      if (play) { eff.take = num(play[1]); eff.takeFilter = takeFilter(play[2]); eff.takeMaxMv = play[3] ? Number(play[3]) : null; eff.toPlay = true; }
+      else if (!/into your hand/.test(rest)) { eff.look = 0; eff.lookPerLand = false; eff.take = 0; eff.takeFilter = null; } // Thassa's Oracle takes nothing
     }
     // "Mill N. You may put a permanent card from among them into your hand" digs like "look at N, take 1".
     const mill = l.match(/\bmill (\w+) cards?\. you may put an? ([a-z ]*?)card from among (?:them|the milled cards) into your hand/);
@@ -488,10 +507,101 @@ export function parseDrawEffect(oracleText, typeLine, notes = []) {
     const later = l.match(/at the beginning of your next upkeep, discard (a|an|one|two|three|\d+) cards? at random/);
     if (later) eff.delayedDiscard = (eff.delayedDiscard || 0) + num(later[1]);
   }
-  if (!eff.draw && !eff.scry && !eff.surveil && !eff.look && !eff.lookPerLand && !eff.rummage && !eff.impulse) return null;
+  if (!eff.draw && !eff.scry && !eff.surveil && !eff.look && !eff.lookPerLand && !eff.rummage && !eff.impulse && !eff.arrange && !eff.delayedDraw && !eff.reveal) return null;
+  if (pitch) { eff.discard += num(pitch[1]); eff.discardFirst = true; eff.discardIsCost = true; }
   return eff;
 }
 
+
+// What a library search can find: alternatives ("instant or sorcery"), each a list of words
+// that must all fit ("green creature").
+const COLOR_NAMES_LC = { white: 1, blue: 2, black: 4, red: 8, green: 16 };
+function searchFilter(desc) {
+  const alts = desc.split(/,? (?:and\/or|or|and) |, /).map((a) => a.trim().split(/\s+/).filter((w) => w && w !== 'card')).filter((a) => a.length);
+  return alts.length ? alts : null;
+}
+
+// Whether a card is one a search with `f` ({ filter, minMv, maxMv, ... }) can find.
+export function canFind(f, d) {
+  const sp = d.spell;
+  const typeLine = ((sp ? sp.typeLine : d.land?.typeLine) || (d.land ? 'land' : '')).toLowerCase();
+  const mv = sp ? sp.cmc : 0;
+  if (f.maxMv != null && mv > f.maxMv) return false;
+  if (f.minMv != null && mv < f.minMv) return false;
+  if (f.maxPower != null && !(parseInt(sp?.power, 10) <= f.maxPower)) return false;
+  if (f.maxToughness != null && !(parseInt(sp?.toughness, 10) <= f.maxToughness)) return false;
+  if (!f.filter) return true;
+  const colors = sp ? [...sp.cost.pips, ...sp.cost.twobrid].reduce((a, p) => a | p, 0) : 0;
+  return f.filter.some((alt) => alt.every((w) => {
+    if (COLOR_NAMES_LC[w]) return !!(colors & COLOR_NAMES_LC[w]);
+    if (w === 'nonlegendary') return !typeLine.includes('legendary');
+    if (w === 'permanent') return !/\b(instant|sorcery)\b/.test(typeLine);
+    if (w === 'colorless') return !(colors & ANY_COLOR);
+    if (/^non-?[a-z]+$/.test(w)) return !typeLine.includes(w.replace(/^non-?/, ''));
+    return typeLine.includes(w);
+  }));
+}
+
+// Tutors: "search your library for a <kind> card" on a spell, or as a creature enters.
+//   to: 'hand', 'top' (of the library) or 'play'. byX: the X in its cost must reach the
+//   card's mana value (Chord of Calling). Lands-only searches are ramp (parseLandEffects).
+function parseTutor(text, isSpell) {
+  for (const raw of text.split('\n')) {
+    const l = raw.trim().replace(/^[a-z' ]+ — (?=when )/, '');
+    if (!isSpell && !/^when (?!.*\b(?:dies|leaves)\b)[^,]*\benters?\b/.test(l)) continue;
+    if (/^[+•●]/.test(l) || /\bif an opponent\b/.test(l)) continue;
+    const m = l.match(/search(?:es)? (?:your|their) library(?: and\/or graveyard)? for (?:up to )?(a|an|one|two|three) ([a-z ,/-]*?)cards?\b(.*)$/);
+    if (!m) continue;
+    const desc = m[2].replace(/-human/, 'human').trim();
+    if (/\b(land|plains|island|swamp|mountain|forest)\b/.test(desc)) continue;
+    const rest = m[3];
+    if (/where x is|mana value equal to|third from the top|opponent chooses|\bpile/.test(rest)) continue;
+    const to = /onto the battlefield/.test(rest) ? 'play'
+      : /into your hand/.test(rest) || /into your hand/.test(text) ? 'hand'
+      : /\bon top\b/.test(rest) ? 'top' : null;
+    if (!to) continue;
+    const f = { count: num(m[1]) || 1, to, filter: searchFilter(desc), minMv: null, maxMv: null, byX: false, maxPower: null, maxToughness: null, discardRandom: 0, discard: 0, sacrifice: null, pact: false };
+    let v;
+    if (/with mana value x or less/.test(rest)) f.byX = true;
+    else if ((v = rest.match(/^ with mana value (\d+)( or less| or greater)?/))) {
+      if (v[2] !== ' or greater') f.maxMv = Number(v[1]);
+      if (v[2] !== ' or less') f.minMv = Number(v[1]);
+    }
+    if ((v = rest.match(/^ with power (\d+) or less/))) f.maxPower = Number(v[1]);
+    if ((v = rest.match(/^ with toughness (\d+) or less/))) f.maxToughness = Number(v[1]);
+    if (/discard a card at random/.test(rest)) f.discardRandom = 1; // Gamble
+    if (/you may discard a card\. if you do, search/.test(l)) f.discard = 1;
+    const sac = text.match(/as an additional cost to cast this spell, sacrifice an? ([a-z ]+?)\./);
+    if (sac) f.sacrifice = sac[1].split(' ').pop();
+    if (/at the beginning of your next upkeep, pay/.test(text)) f.pact = true;
+    return f;
+  }
+  return null;
+}
+
+// Abilities used from the hand: cycling, landcycling and other typecycling, transmute, and
+// Simian Spirit Guide's mana. { cost, draw } | { cost, find } | { cost, land } | { mana }.
+function parseHandAbilities(oracle, cmc) {
+  const out = [];
+  for (const l of (oracle || '').replace(/\([^)]*\)/g, '').split('\n').map((x) => x.trim())) {
+    let m;
+    const free = { generic: 0, pips: [], twobrid: [], x: 0 };
+    if ((m = l.match(/^Exile this card from your hand: Add ((?:\{[WUBRGC]\})+)/))) out.push({ mana: [...m[1].matchAll(/\{(\w)\}/g)].map((x) => COLOR_BITS[x[1]]) });
+    for (const part of l.split(/, (?=[A-Z])/)) {
+      if ((m = part.match(/^([A-Z][a-z]*(?: land)?)?cycling(?: ((?:\{[^}]+\})+)|—Pay (\d+) life)/i))) {
+        const kind = (m[1] || '').toLowerCase().trim();
+        const cost = m[2] ? parseCost(m[2]) : free;
+        if (cost.x) continue;
+        if (!kind) out.push({ cost, draw: 1 });
+        else if (/^(basic )?land$/.test(kind)) out.push({ cost, land: { types: ANY_COLOR, basicOnly: true, anyLand: false } });
+        else if (typeBits(kind)) out.push({ cost, land: { types: typeBits(kind), basicOnly: false, anyLand: false } });
+        else out.push({ cost, find: { count: 1, to: 'hand', filter: [[kind]], minMv: null, maxMv: null } });
+      }
+      if ((m = part.match(/^Transmute ((?:\{[^}]+\})+)/))) out.push({ cost: parseCost(m[1]), find: { count: 1, to: 'hand', filter: null, minMv: cmc, maxMv: cmc } });
+    }
+  }
+  return out;
+}
 
 // Treasure tokens the card makes without conditions: on entering (or resolving),
 // at the beginning of each upkeep, or from Saga chapters (chapter N fires N-1 turns later).
@@ -571,6 +681,7 @@ function parseEtbMana(text) {
 // creature to sacrifice, so it is left out.
 function parseRitual(text, typeLine) {
   if (!/\b(Instant|Sorcery)\b/.test(typeLine) || /as an additional cost to cast this spell, sacrifice/.test(text)) return null;
+  if (/^add two mana in any combination of colors/m.test(text)) return [ANY_COLOR, ANY_COLOR]; // Manamorphose
   const m = text.match(/^add ((?:\{[wubrgc]\})+)/m);
   return m ? [...m[1].matchAll(/\{([wubrgc])\}/g)].map((x) => COLOR_BITS[x[1].toUpperCase()]) : null;
 }
@@ -590,7 +701,8 @@ function parseSpell(face, card) {
     phyrexian: ((face.mana_cost ?? card.mana_cost ?? '').split('//')[0].match(/\{[^}]*\/P\}/gi) || []).length,
     // No colored mana symbol in its cost (or devoid): what "a colorless card" digs find.
     colorless: !!(face.mana_cost ?? card.mana_cost) && !/\{[^}]*[WUBRG][^}]*\}/.test(face.mana_cost ?? card.mana_cost) || /^devoid\b/m.test(text),
-    effect: parseDrawEffect(face.oracle_text, typeLine, notes),
+    // Remand draws, but it needs a spell to counter.
+    effect: /^counter target/m.test(text) ? null : parseDrawEffect(face.oracle_text, typeLine, notes),
     typeLine,
     costReduction: /this spell costs \{[x\d]+\} less to cast|costs \{[x\d]+\} less to cast for each|^(affinity for|convoke|delve|improvise)\b/m.test(text),
     extraCost: null, // { generic, pips, unlessType: [words], fromHand, sacrifice }
@@ -687,6 +799,15 @@ function parseSpell(face, card) {
   // mana value 1 or less ... put them into your hand" (Brightglass Gearhulk).
   const tutor = text.match(/search your library for up to (a|an|one|two|three|\d+) ([a-z ,/]+?) cards? with mana value (\d+) or less[^.]*put (?:them|it) into your hand/);
   if (tutor) spell.tutor = { count: num(tutor[1]) || Number(tutor[1]) || 1, maxMv: Number(tutor[3]), types: tutor[2].split(/,? (?:and\/or|or|and) |, /).map((w) => w.trim()).filter(Boolean) };
+  spell.find = parseTutor(text, /\b(Instant|Sorcery)\b/.test(typeLine));
+  if (spell.find?.byX && !spell.cost.x) spell.find = null;
+  if (!spell.find && !spell.ramp && /search (?:your|their) library for/.test(text) && !/cycling/.test(text)) notes.push("The simulator can't use its library search");
+  if (spell.find?.pact) notes.push('Used only to win on the spot, since its cost comes due next upkeep');
+  if (/^imprint — when this artifact enters, you may exile a nonartifact, nonland card from your hand/m.test(text)) spell.imprint = true; // Chrome Mox
+  // A combo piece that wins as it enters (Thassa's Oracle) is held for the winning turn.
+  spell.winsOnEnter = /^when [^\n]*\benters?\b[^\n]*(?:you win the game|loses? (?:\d+|x|that much) life|deals? (?:\d+|x) damage)/m.test(text);
+  spell.power = face.power ?? card.power;
+  spell.toughness = face.toughness ?? card.toughness;
   // Mutagen tokens: "{1}, {T}, Sacrifice this token: Put a +1/+1 counter on target creature.
   // Activate only as a sorcery."
   const mutagen = text.match(/create (a|an|one|two|three|\d+) mutagen tokens?/);
@@ -699,16 +820,30 @@ export function describeEffect(eff) {
   const parts = [];
   if (eff.scry && eff.selectFirst) parts.push(`scry ${eff.scry}`);
   if (eff.surveil && eff.selectFirst) parts.push(`surveil ${eff.surveil}`);
-  if (eff.look || eff.lookPerLand) parts.push(`look at ${eff.lookPerLand ? 'one card per land' : eff.look}, take ${eff.take}${eff.takeFilter ? ' ' + eff.takeFilter.map((f) => f.replace('type:', '')).join('/') : ''}`);
+  if (eff.look || eff.lookPerLand) parts.push(`look at ${eff.lookPerLand ? 'one card per land' : eff.look}, ${eff.toPlay ? 'play' : 'take'} ${eff.take}${eff.takeFilter ? ' ' + eff.takeFilter.map((f) => f.replace('type:', '')).join('/') : ''}`);
   if (eff.rummage) parts.push(`discard up to ${eff.rummage}, draw that many`);
   if (eff.impulse) parts.push(`play the top ${eff.impulse === 1 ? 'card' : eff.impulse + ' cards'} ${eff.impulseNext ? 'until the end of next turn' : 'this turn'}`);
+  if (eff.arrange) parts.push(`reorder the top ${eff.arrange}${eff.mayShuffle ? ' or shuffle' : ''}`);
+  if (eff.reveal) parts.push('take the next land or nonland');
   if (eff.draw) parts.push(`draw ${eff.draw}`);
+  if (eff.putBack) parts.push(`put ${eff.putBack} back on top`);
+  if (eff.delayedDraw) parts.push(`draw ${eff.delayedDraw} next turn`);
   if (eff.discard && eff.discardFirst) parts.unshift(`discard ${eff.discard}`);
   else if (eff.discard) parts.push(`discard ${eff.discard}${eff.discardOrCreature ? ' (or one creature)' : ''}`);
   if (eff.delayedDiscard) parts.push(`discard ${eff.delayedDiscard} at random next turn`);
   if (eff.scry && !eff.selectFirst) parts.push(`scry ${eff.scry}`);
   if (eff.surveil && !eff.selectFirst) parts.push(`surveil ${eff.surveil}`);
   return parts.join(', then ');
+}
+
+// "searches for a green creature with mana value 3 or less" in a few words.
+export function describeTutor(f) {
+  if (!f) return '';
+  const what = f.filter ? f.filter.map((a) => a.join(' ')).join(' or ') : 'any card';
+  const mv = f.byX ? ' with mana value up to X' : f.minMv != null && f.minMv === f.maxMv ? ` with mana value ${f.minMv}` : f.maxMv != null ? ` with mana value ${f.maxMv} or less` : f.minMv != null ? ` with mana value ${f.minMv} or more` : '';
+  const size = f.maxPower != null ? ` with power ${f.maxPower} or less` : f.maxToughness != null ? ` with toughness ${f.maxToughness} or less` : '';
+  const where = { hand: 'into hand', top: 'on top of the library', play: 'onto the battlefield' }[f.to];
+  return `find ${f.count > 1 ? `${f.count} × ` : ''}${what}${mv}${size}, put ${where}${f.discardRandom ? ', discard at random' : ''}`;
 }
 
 // Scryfall card JSON -> card model.
@@ -758,6 +893,8 @@ export function normalizeCard(sc, count = 1) {
     if (def.spell.domain) def.notes.push('Domain makes it cheaper for each basic land type you control. The simulator applies that, but leaves it out of the on-curve average because its curve turn depends on your lands');
     else if (def.spell.costReduction) def.notes.push('Cost reduction is not modelled, so it is left out of the on-curve average');
   }
+  def.fromHand = parseHandAbilities(front.oracle_text, front.cmc ?? sc.cmc ?? 0);
+  if (def.land) def.land.typeLine = front.type_line || '';
   def.notes = [...new Set(def.notes)];
   return def;
 }

@@ -4,6 +4,8 @@
 // could be cast on curve, and how much mana actually got used.
 import { makeRng, shuffle } from './rng.js';
 import { payCost, popcount, COLOR_ORDER, COLOR_BITS, ANY_COLOR } from './mana.js';
+import { canFind } from './cards.js';
+import { payAll } from './combo.js';
 
 // A Treasure token: one mana of any color, used up when tapped.
 const TREASURE = { mask: ANY_COLOR, cond: [], restricted: [], extra: [] };
@@ -83,11 +85,11 @@ function setup(model, opts) {
 }
 
 const SCALAR_STATS = ['mulligans', 'cardsKept', 'drawSpellsCast', 'extraCards', 'flood', 'floodCheck', 'mdfcAsLand', 'life', 'spentSq'];
-const TURN_STATS = ['hitDrop', 'lands', 'spent'];
+const TURN_STATS = ['hitDrop', 'lands', 'spent', 'comboWin', 'comboHave'];
 const CARD_STATS = ['inHand', 'onCurve', 'enough', 'onCurveGivenEnough'];
 
 function emptyStats(turns, nCards) {
-  const st = {};
+  const st = { comboLines: {} };
   for (const k of SCALAR_STATS) st[k] = 0;
   for (const k of TURN_STATS) st[k] = new Float64Array(turns + 1);
   for (const k of CARD_STATS) st[k] = new Float64Array(nCards);
@@ -104,7 +106,7 @@ export function simulateChunks(model, opts, from, to) {
   let rng;
   const fmt = model.format;
   const handSize = fmt.handSize ?? 7;
-  const keepRanges = fmt.keepRanges ?? { 7: [2, 5], 6: [2, 4], 5: [1, 4] };
+  const keepRanges = (opts.combo && fmt.comboKeepRanges) || fmt.keepRanges || { 7: [2, 5], 6: [2, 4], 5: [1, 4] };
 
   // Commanders start in the command zone: never drawn, always there to cast.
   // model.slots (optional) gives the library's order before shuffling; see reslot().
@@ -164,7 +166,16 @@ export function simulateChunks(model, opts, from, to) {
   const trackedSet = new Uint8Array(defs.length);
   for (const i of tracked) trackedSet[i] = 1;
   const seenTurn = new Int32Array(defs.length);
-  const demand = colorDemand(defs);
+  // opts.combo = { lines } (see combo.js): play to complete one of these sets of cards as
+  // early as possible, instead of spending mana on curve.
+  const combo = opts.combo ?? null;
+  const isPiece = new Uint8Array(defs.length);
+  if (combo) for (const l of combo.lines) for (const n of l.needs) isPiece[n.ci] = 1;
+  // Pieces that some way of winning needs in hand: never cast early.
+  const holdIt = new Uint8Array(defs.length);
+  if (combo) for (const l of combo.lines) for (const n of l.needs) if (n.mode === 'now' || n.mode === 'hand') holdIt[n.ci] = 1;
+  const helps = defs.map((d, i) => !!(isPiece[i] || (d.spell && (d.spell.effect || d.spell.find || d.spell.mana || d.spell.ramp || d.spell.etbMana || d.spell.landFromHand || d.spell.treasure || d.spell.landToken || d.spell.imprint))));
+  const demand = colorDemand(combo ? defs.map((d, i) => ({ ...d, count: helps[i] ? d.count * (isPiece[i] ? 4 : 1) : 0 })) : defs);
 
   const st = emptyStats(turns, defs.length);
 
@@ -174,7 +185,8 @@ export function simulateChunks(model, opts, from, to) {
   // A source that makes several mana from one tap (Sol Ring, bounce lands) offers its first
   // mana as itself and the rest as `extra`; `tapped` says the first is spent, bit j of
   // `usedExtra` that extra mana j is. Mana made by one tap can pay for several spells that turn.
-  let lib, hand, command, bf, perms, turn, pendingDiscard, expiring, expiringNext, grave;
+  let lib, hand, command, bf, perms, turn, pendingDiscard, pendingDraw, expiring, expiringNext, grave;
+  let topSet = false; // a tutor put a card on top of the library: don't shuffle it away
   // Effects of what's in play: land types every land has (Urborg, Leyline of the
   // Guildpact) and whether lands enter untapped (Spelunking).
   let grant = 0, untapAll = false;
@@ -193,7 +205,7 @@ export function simulateChunks(model, opts, from, to) {
 
   const isLandIdx = (ci) => landish[ci];
   const landsInHand = () => { let n = 0; for (const ci of hand) if (landish[ci]) n++; return n; };
-  const needLand = (extra = 0) => bf.length + landsInHand() + extra < Math.min(wantLands, turn + 2);
+  const needLand = (extra = 0) => (combo ? comboLands() < comboLandGoal() - extra : bf.length + landsInHand() + extra < Math.min(wantLands, turn + 2));
   const controls = (word) => perms.some((p) => p.typeLine.includes(word)) || hand.some((ci) => (defs[ci].spell?.typeLine || '').toLowerCase().includes(word));
 
   // Mana a source can make for a spell of `kind` ('creature' | 'spell' | 'other'; null = any).
@@ -317,6 +329,7 @@ export function simulateChunks(model, opts, from, to) {
   }
 
   function drawCards(n) {
+    if (n > 0) topSet = false;
     for (let k = 0; k < n && lib.length; k++) hand.push(lib.pop());
   }
 
@@ -327,6 +340,12 @@ export function simulateChunks(model, opts, from, to) {
     const seen = [];
     for (let k = 0; k < n && lib.length; k++) seen.push(lib.pop());
     const keep = [];
+    if (combo) {
+      for (const ci of seen) if (worth(ci) >= KEEP) keep.push(ci); else bottom(ci);
+      keep.sort((a, b) => worth(a) - worth(b));
+      lib.push(...keep);
+      return;
+    }
     let extra = 0;
     for (const ci of seen) {
       if (isLandIdx(ci)) {
@@ -337,10 +356,12 @@ export function simulateChunks(model, opts, from, to) {
     for (let k = keep.length - 1; k >= 0; k--) lib.push(keep[k]);
   }
 
-  function dig(n, take, filter) {
+  function dig(n, take, filter, toPlay, maxMv) {
     const seen = [];
     for (let k = 0; k < n && lib.length; k++) seen.push(lib.pop());
     const ok = (ci) => {
+      if (maxMv != null && !(defs[ci].spell?.cmc <= maxMv)) return false;
+      if (toPlay && (landish[ci] || !defs[ci].spell?.isPermanent)) return false;
       if (!filter) return true;
       const d = defs[ci];
       if (landish[ci] && filter.includes('land')) return true;
@@ -356,17 +377,56 @@ export function simulateChunks(model, opts, from, to) {
       let pick = -1;
       for (let k = 0; k < seen.length; k++) {
         if (!ok(seen[k])) continue;
+        if (combo) { if (pick < 0 || worth(seen[k]) > worth(seen[pick])) pick = k; continue; }
         if (pick < 0 || (isLandIdx(seen[k]) === wantLand && isLandIdx(seen[pick]) !== wantLand)) pick = k;
       }
       if (pick < 0) break;
-      hand.push(seen[pick]);
-      seen.splice(pick, 1);
+      const ci = seen.splice(pick, 1)[0];
+      if (toPlay) { enterPermanent(defs[ci].spell, defs[ci]); refreshStatics(); } else hand.push(ci);
+      if (combo) makePlan();
     }
     for (const ci of seen) bottom(ci);
   }
 
+  // Ponder: look at the top n and put the best on top, or shuffle when none of them helps.
+  function arrange(n, mayShuffle) {
+    const seen = [];
+    for (let k = 0; k < n && lib.length; k++) seen.push(lib.pop());
+    seen.sort((a, b) => worth(a) - worth(b));
+    const best = seen.length ? worth(seen[seen.length - 1]) : 0;
+    lib.push(...seen);
+    if (mayShuffle && best < KEEP && !topSet) shuffle(lib, rng);
+  }
+
+  // Abundant Harvest: the next land, or the next nonland.
+  function revealUntil() {
+    const land = needLand();
+    const seen = [];
+    while (lib.length) {
+      const ci = lib.pop();
+      if (!!defs[ci].land === land) { hand.push(ci); break; }
+      seen.push(ci);
+    }
+    for (const ci of seen) bottom(ci);
+  }
+
+  // Position in hand of the card we'd miss least.
+  function leastWorth() {
+    let pick = -1, low = Infinity;
+    for (let i = 0; i < hand.length; i++) { const v = worth(hand[i], true); if (v < low) { low = v; pick = i; } }
+    return pick;
+  }
+
+  // Brainstorm: the cards we want least go back on top, the best of them first.
+  function putBack(n) {
+    const back = [];
+    for (let k = 0; k < n && hand.length; k++) back.push(hand.splice(leastWorth(), 1)[0]);
+    lib.push(...back);
+  }
+
   function discard(n) {
     for (let k = 0; k < n && hand.length; k++) {
+      if (combo) { hand.splice(leastWorth(), 1); continue; }
       let pick = -1;
       const tooMany = !needLand();
       for (let i = 0; i < hand.length; i++) {
@@ -385,7 +445,8 @@ export function simulateChunks(model, opts, from, to) {
     let k = 0;
     for (; k < n; k++) {
       let pick = -1;
-      if (!needLand()) pick = hand.findIndex((ci) => defs[ci].land);
+      if (combo) { pick = leastWorth(); if (pick >= 0 && worth(hand[pick], true) >= KEEP) pick = -1; }
+      else if (!needLand()) pick = hand.findIndex((ci) => defs[ci].land);
       else {
         const reach = bf.length + landsInHand() + 1;
         for (let i = 0; i < hand.length; i++) {
@@ -407,18 +468,23 @@ export function simulateChunks(model, opts, from, to) {
     st.drawSpellsCast++;
     if (e.selectFirst) { if (e.scry) select(e.scry); if (e.surveil) select(e.surveil); }
     const look = e.lookPerLand ? bf.length : e.look;
-    if (look) dig(look, e.take, e.takeFilter);
     if (e.discardFirst) discard(e.discard);
+    if (look) dig(look, e.take, e.takeFilter, e.toPlay, e.takeMaxMv);
+    if (e.arrange) arrange(e.arrange, e.mayShuffle);
+    if (e.reveal) revealUntil();
+    if (e.delayedDraw) pendingDraw += e.delayedDraw;
     if (e.rummage) rummage(e.rummage);
     // Cards we may play only this turn (or until the end of next turn) go to hand and are
     // removed again when that runs out.
     for (let k = 0; k < (e.impulse || 0) && lib.length; k++) { const ci = lib.pop(); hand.push(ci); (e.impulseNext ? expiringNext : expiring).push(ci); }
     drawCards(e.draw);
+    if (combo) makePlan();
+    if (e.putBack) putBack(e.putBack);
     let discarded = e.discard;
     // "Discard two cards unless you discard a creature card": pitch the priciest creature.
     const creature = e.discardOrCreature ? hand.reduce((b, ci, i) => (defs[ci].spell?.isCreature && !landish[ci] && (b < 0 || defs[ci].spell.cmc > defs[hand[b]].spell.cmc) ? i : b), -1) : -1;
     if (creature >= 0) { hand.splice(creature, 1); discarded = 1; } else if (e.discard && !e.discardFirst) discard(e.discard);
-    st.extraCards += e.draw + (look ? e.take : 0) - discarded - (e.delayedDiscard || 0);
+    st.extraCards += e.draw + e.delayedDraw + (e.reveal ? 1 : 0) + (look ? e.take : 0) - e.putBack - discarded - (e.delayedDiscard || 0);
     if (e.delayedDiscard) pendingDiscard += e.delayedDiscard;
     if (!e.selectFirst) { if (e.scry) select(e.scry); if (e.surveil) select(e.surveil); }
   }
@@ -442,13 +508,14 @@ export function simulateChunks(model, opts, from, to) {
   function maxCastable(extra, skipPos) {
     if (extra) bf.push(extra);
     let best = 0;
+    if (combo && canWin()) { if (extra) bf.pop(); return 50; }
     const cache = {};
     // The commander counts too: a land that lets it come down beats a tapped one.
     const pool = command.length ? hand.concat(command) : hand;
     for (let i = 0; i < pool.length; i++) {
       if (i === skipPos) continue;
       const d = defs[pool[i]];
-      if (!d.spell || d.spell.noCost || d.spell.cmc <= best) continue;
+      if (!d.spell || d.spell.noCost || d.spell.cmc <= best || (combo && !helps[pool[i]])) continue;
       const kind = d.spell.kind;
       const masks = cache[kind] || (cache[kind] = sourcesFor(kind, false).masks);
       const cost = effectiveCost(d, skipPos);
@@ -551,8 +618,9 @@ export function simulateChunks(model, opts, from, to) {
       const d = defs[hand[pos]];
       const options = [];
       if (d.land) options.push({ L: d.land, mdfc: false });
-      if (d.mdfcLand && !fromEffect) options.push({ L: d.mdfcLand, mdfc: true });
+      if (d.mdfcLand && !fromEffect && !(combo && worth(hand[pos], true) >= 90)) options.push({ L: d.mdfcLand, mdfc: true });
       for (const { L, mdfc } of options) {
+        if (topSet && L.fetch) continue; // it would shuffle the tutored card away
         if (L.legendary && bf.some((y) => y.L === L)) continue; // a second copy would just die
         // Lotus Field with too few other lands would sacrifice itself for nothing.
         if (L.sacrifice && !L.sacrificeUntapped && bf.length < L.sacrifice && !untapAll) continue;
@@ -607,6 +675,7 @@ export function simulateChunks(model, opts, from, to) {
               const others = enters.sacrificeUntapped ? untapped : bf.length;
               score -= 30 * Math.min(enters.sacrifice, others) + (!enters.sacrificeUntapped && others < enters.sacrifice ? 200 : 0);
             }
+            if (combo && isPiece[hand[pos]] && plan.held.has(hand[pos])) score += 150; // a land that is part of the combo
             if (score > bestScore) { bestScore = score; best = { pos, L, mdfc, mask: m, tapped, k, shock }; }
           }
           grant = before;
@@ -703,6 +772,7 @@ export function simulateChunks(model, opts, from, to) {
       const d = defs[pool[i]];
       if (!d.spell || d.spell.noCost) continue;
       if (onlyDraw && !d.spell.effect) continue;
+      if (d.spell.effect?.discardIsCost && hand.length - 1 < d.spell.effect.discard) continue;
       if (d.spell.legendary && perms.some((p) => p.def === d)) continue; // the legend rule
       if (d.spell.discardLand && !hand.some((ci) => defs[ci].land)) continue; // Mox Diamond
       const kind = d.spell.kind;
@@ -736,8 +806,14 @@ export function simulateChunks(model, opts, from, to) {
       }
     }
     if (pick < 0) return null;
+    return castAt(pick, pay, pickSrc, fromGrave);
+  }
+
+  // Pays for and resolves the card at `pick` (in hand, then the command zone, or in the
+  // graveyard). target: the card a tutor is cast for.
+  function castAt(pick, pay, pickSrc, fromGrave = false, target = null) {
     const fromHand = !fromGrave && pick < hand.length;
-    const ci = fromGrave ? grave[pick] : pool[pick];
+    const ci = fromGrave ? grave[pick] : fromHand ? hand[pick] : command[pick - hand.length];
     const d = defs[ci];
     const sp = d.spell;
     const sacrifice = sp.extraCost?.sacrifice && canSkipExtra(sp.extraCost, d, fromHand ? pick : -1);
@@ -765,12 +841,13 @@ export function simulateChunks(model, opts, from, to) {
       if (fit) perms.splice(fit[1], 1);
     }
     perms = perms.filter((x) => !(x.isTreasure && x.tapped)); // spent Treasures are gone
-    if (sp.isPermanent) { enterPermanent(sp, d); refreshStatics(); }
+    if (sp.isPermanent) { enterPermanent(sp, d, ci); refreshStatics(); }
     if (sp.etbMana) for (const m of sp.etbMana) addFleetingMana(m);
     if (sp.landToken) placeLand(sp.landToken, sp.landToken.mask, !untapAll && sp.landToken.etb === 'tapped');
     if (sp.treasure) makeTreasures(sp.treasure.now);
     if (sp.effect) resolve(sp.effect);
     if (sp.ramp) rampLands(sp.ramp);
+    if (sp.find && !(sinks && sp.tutor)) search(sp.find, target);
     if (sp.landFromHand && landsInHand()) chooseAndPlayLand(sp.landFromHand);
     if (sinks) {
       for (let k = 0; k < (sp.mutagen || 0); k++) perms.push({ typeLine: 'artifact — mutagen', isSource: false, isMutagen: true });
@@ -838,7 +915,7 @@ export function simulateChunks(model, opts, from, to) {
   }
 
   function enterPermanent(sp, def) {
-    const perm = { def, typeLine: (sp.typeLine || '').toLowerCase(), isSource: false, extraLand: sp.extraLandDrops || 0, grantTypes: sp.grantTypes || 0, untapLands: sp.untapLands };
+    const perm = { def, enteredTurn: turn, typeLine: (sp.typeLine || '').toLowerCase(), isSource: false, extraLand: sp.extraLandDrops || 0, grantTypes: sp.grantTypes || 0, untapLands: sp.untapLands };
     if (sp.mana) {
       Object.assign(perm, {
         L: sp.mana, mask: sp.mana.mask, types: 0, isBasic: false, isLand: false, isSource: true,
@@ -850,11 +927,343 @@ export function simulateChunks(model, opts, from, to) {
       perm.treasureUpkeep = sp.treasure.upkeep;
       perm.treasureTurns = sp.treasure.later.map((k) => turn + k);
     }
+    if (combo && sp.imprint) {
+      // Chrome Mox: exile the nonartifact, nonland card we'd miss least for its colors.
+      const i = imprintable();
+      if (i >= 0) {
+        const mask = colorsOf(defs[hand.splice(i, 1)[0]].spell);
+        Object.assign(perm, makeRock(mask));
+      }
+    }
     perms.push(perm);
   }
 
+  const makeRock = (mask) => ({ L: { mask, cond: NONE, restricted: NONE, extra: NONE }, mask, types: 0, isBasic: false, isLand: false, isSource: true, tapped: false, usedExtra: 0, etbTapped: false, enteredTurn: turn, readyTurn: turn });
+  const colorsOf = (sp) => [...sp.cost.pips, ...sp.cost.twobrid].reduce((a, p) => a | p, 0) & ANY_COLOR;
+  function imprintable() {
+    let pick = -1, low = 40; // never a card that matters for the combo
+    for (let i = 0; i < hand.length; i++) {
+      const sp = defs[hand[i]].spell;
+      if (!sp || sp.imprint || /artifact/i.test(sp.typeLine) || !colorsOf(sp)) continue;
+      const v = worth(hand[i], true);
+      if (v < low) { low = v; pick = i; }
+    }
+    return pick;
+  }
+
+  // Takes card `ci` out of the library.
+  function takeFromLibrary(ci) {
+    lib.splice(lib.lastIndexOf(ci), 1);
+    shuffle(lib, rng);
+  }
+
+  // A tutor resolves. target: the card to find, or null to choose: outside combo mode a land
+  // when we're short of them, otherwise the priciest spell we can cast next turn.
+  function search(f, target) {
+    if (target === null && (f.byX || f.pact || f.sacrifice || f.discard)) return;
+    for (let n = 0; n < f.count; n++) {
+      let ci = n === 0 ? target : null;
+      if (ci === null) {
+        let low = 0;
+        for (const k of new Set(lib)) if (canFind(f, defs[k]) && !(f.to === 'play' && !defs[k].spell)) { const v = worth(k); if (v > low) { low = v; ci = k; } }
+      }
+      if (ci === null) return;
+      takeFromLibrary(ci);
+      if (f.to === 'top') { lib.push(ci); topSet = true; }
+      else if (f.to === 'play') { enterPermanent(defs[ci].spell, defs[ci]); refreshStatics(); }
+      else hand.push(ci);
+      if (combo) makePlan();
+    }
+    if (f.discard) discard(f.discard);
+    if (f.discardRandom) discardRandom(f.discardRandom);
+  }
+
+  // Landcycling with no land in hand.
+  function landcycle() {
+    for (let i = 0; i < hand.length; i++) {
+      for (const a of defs[hand[i]].fromHand || NONE) {
+        if (!a.land || (combo && isPiece[hand[i]])) continue;
+        const ks = fetchTargets(a.land);
+        const srcs = sourcesFor('ability', false);
+        const p = ks.length && a.cost.generic + a.cost.pips.length <= srcs.masks.length ? payCost(srcs.masks, a.cost, srcs.penalty) : null;
+        if (!p) continue;
+        tapFor(p, srcs, 'ability');
+        hand.splice(i, 1);
+        let best = ks[0];
+        for (const k of ks) if (landValue(defs[lib[k]].land) > landValue(defs[lib[best]].land)) best = k;
+        const ci = lib[best];
+        takeFromLibrary(ci);
+        hand.push(ci);
+        return p.length;
+      }
+    }
+    return null;
+  }
+
+  // ---- Playing for a combo ----
+
+  // How much we want a card: 100 is a missing combo piece, below KEEP it can go.
+  const KEEP = 25;
+  function worth(ci, inHand = false) {
+    const d = defs[ci], sp = d.spell;
+    if (!combo) {
+      if (landish[ci]) return needLand(inHand ? -1 : 0) ? 100 : 5;
+      return sp.cmc <= bf.length + 1 ? 50 + sp.cmc : 24;
+    }
+    if (plan.wanted.has(ci)) return 100;
+    if (inHand && plan.held.has(ci) && hand.filter((x) => x === ci).length <= plan.held.get(ci)) return 95;
+    if (landish[ci]) return needLand(inHand ? -1 : 0) ? 75 : 5;
+    if (plan.missing && sp.find && plan.wantedList.some((w) => canFind(sp.find, defs[w]))) return 80;
+    if (plan.missing && (d.fromHand || NONE).some((a) => a.find && plan.wantedList.some((w) => canFind(a.find, defs[w])))) return 60;
+    if (sp.mana || sp.ramp || sp.etbMana || sp.imprint || sp.treasure) return manaShort() ? 45 : 8;
+    if (sp.effect) return plan.missing ? 30 + Math.min(12, 2 * (sp.effect.look + sp.effect.draw)) - sp.cmc : 20;
+    return 1;
+  }
+
+  // What each way of winning still needs. plan.best: the closest one; wanted: the missing
+  // cards of every way that is as close; held: the cards of the best one we have in hand.
+  let plan = null;
+  function lineStatus(line) {
+    const missing = [], costs = [], held = new Map();
+    let wait = false, mana = line.mana ? manaNeeded(line.mana) : 0;
+    const used = new Map(), usedPerm = new Set();
+    for (const { ci, mode } of line.needs) {
+      const def = defs[ci];
+      const inPlay = mode === 'now' || mode === 'hand' ? null
+        : (def.land ? bf.find((x) => x.ci === ci && !usedPerm.has(x)) : perms.find((p) => p.def === def && !usedPerm.has(p)));
+      if (inPlay) {
+        usedPerm.add(inPlay);
+        if (mode === 'early' && inPlay.enteredTurn >= turn) wait = true;
+        continue;
+      }
+      if (mode !== 'hand' && def.spell) mana += def.spell.cmc;
+      const n = used.get(ci) || 0;
+      let have = 0;
+      for (const x of hand) if (x === ci) have++;
+      if (mode !== 'hand') for (const x of command) if (x === ci) have++;
+      used.set(ci, n + 1);
+      if (have <= n) { missing.push(ci); if (def.land) wait = true; continue; }
+      held.set(ci, n + 1);
+      if (mode === 'early' || def.land && mode !== 'hand') wait = true;
+      else if (mode !== 'hand') costs.push(ci);
+    }
+    return { line, missing, costs, held, wait, mana };
+  }
+
+  function makePlan() {
+    let best = null;
+    const all = combo.lines.map(lineStatus);
+    for (const s of all) {
+      s.rank = s.missing.length * 100 + s.mana + (s.wait ? 3 : 0);
+      if (!best || s.rank < best.rank) best = s;
+    }
+    const wanted = new Set();
+    for (const s of all) if (s.missing.length === best.missing.length) for (const ci of s.missing) wanted.add(ci);
+    plan = { all, best, missing: best.missing.length, wanted, wantedList: [...wanted], held: best.held, mana: best.mana };
+  }
+
+  const lastingSources = () => { let n = 0; for (const p of perms) if (p.isSource && !p.isTreasure && !p.L.noUntap) n += 1 + (p.L.extra?.length || 0); return n; };
+  const comboLands = () => bf.length + landsInHand() + lastingSources();
+  const comboLandGoal = () => Math.min(turn + 2, 6, Math.max(plan.mana, plan.missing ? 3 : 2));
+  const manaShort = () => plan.mana > bf.length + lastingSources() + (landsInHand() ? 1 : 0);
+
+  // One entry per mana we could still make this turn, with what it can pay for by spell kind.
+  const KINDS = ['creature', 'spell', 'other', 'ability'];
+  function manaUnits() {
+    const units = [], at = new Map();
+    for (const kind of KINDS) {
+      const srcs = sourcesFor(kind, false);
+      srcs.refs.forEach((x, k) => {
+        const slots = at.get(x) || at.set(x, []).get(x);
+        const u = slots[srcs.slots[k]] || (slots[srcs.slots[k]] = units[units.push({ creature: 0, spell: 0, other: 0, ability: 0 }) - 1]);
+        u[kind] = srcs.masks[k];
+      });
+    }
+    return units.sort((a, b) => popcount(a.spell) - popcount(b.spell));
+  }
+
+  // Can these costs be paid this turn, casting rituals first when that takes them there?
+  // reserved: cards in hand the costs already use.
+  function payable(costs, reserved) {
+    let units = manaUnits();
+    if (payAll(units, costs)) return true;
+    const left = new Map(reserved);
+    const rituals = [];
+    for (const ci of hand) {
+      if (left.get(ci) > 0) { left.set(ci, left.get(ci) - 1); continue; }
+      const sp = defs[ci].spell;
+      const spirit = (defs[ci].fromHand || NONE).find((a) => a.mana);
+      if (spirit) rituals.push({ cost: null, mana: spirit.mana });
+      else if (sp && sp.etbMana && !sp.isPermanent && !sp.noCost && sp.etbMana.length > manaNeeded(sp.cost)) rituals.push({ cost: sp.cost, mana: sp.etbMana });
+    }
+    rituals.sort((a, b) => (a.cost ? manaNeeded(a.cost) : 0) - (b.cost ? manaNeeded(b.cost) : 0));
+    for (const rit of rituals) {
+      if (rit.cost) {
+        const paid = payAll(units, [{ cost: rit.cost, kind: 'spell' }]);
+        if (!paid) continue;
+        units = units.filter((_, k) => !paid.includes(k));
+      }
+      for (const m of rit.mana) units.push({ creature: m, spell: m, other: m, ability: m });
+      if (payAll(units, costs)) return true;
+    }
+    return false;
+  }
+
+  const spareCreature = (type) => perms.findIndex((p) => p.def && p.typeLine.includes(type) && !isPiece[defs.indexOf(p.def)]);
+
+  // The way we can win with right now, or null: everything is in hand or in play and the mana
+  // is there, or a tutor in hand finds the one missing card and there is mana for both.
+  function canWin() {
+    for (const s of plan.all) {
+      if (s.wait || s.missing.length > 1) continue;
+      const costs = s.costs.map((ci) => ({ cost: effectiveCost(defs[ci], -1), kind: defs[ci].spell.kind }));
+      if (s.line.mana) costs.push({ cost: s.line.mana, kind: 'ability' });
+      if (!s.missing.length) { if (payable(costs, s.held)) return s; continue; }
+      const w = s.missing[0], need = s.line.needs.find((n) => n.ci === w && !(n.mode === 'any' && perms.some((p) => p.def === defs[w])));
+      if (!defs[w].spell || !lib.includes(w)) continue;
+      const tried = new Set();
+      for (const ci of hand) {
+        if (tried.has(ci)) continue;
+        tried.add(ci);
+        if (s.held.has(ci) && hand.filter((x) => x === ci).length <= s.held.get(ci)) continue;
+        const sp = defs[ci].spell;
+        const ways = [];
+        if (sp?.find && !sp.noCost && !sp.find.discardRandom) ways.push({ f: sp.find, cost: effectiveCost(defs[ci], hand.indexOf(ci)), kind: sp.kind });
+        for (const a of defs[ci].fromHand || NONE) if (a.find) ways.push({ f: a.find, cost: a.cost, kind: 'ability' });
+        for (const { f, cost, kind } of ways) {
+          if (f.to === 'top' || !canFind(f, defs[w]) || (f.to === 'play' && need.mode === 'hand') || (f.sacrifice && spareCreature(f.sacrifice) < 0)) continue;
+          const all = [...costs, { cost: f.byX ? { ...cost, generic: cost.generic + defs[w].spell.cmc } : cost, kind }];
+          if (f.to !== 'play' && need.mode !== 'hand') all.push({ cost: effectiveCost(defs[w], -1), kind: defs[w].spell.kind });
+          const reserved = new Map(s.held);
+          reserved.set(ci, (reserved.get(ci) || 0) + 1);
+          if (payable(all, reserved)) return s;
+        }
+      }
+    }
+    return null;
+  }
+
+  // Does the most useful thing we can pay for: mana while short of it, tutors for a missing
+  // piece, pieces that can wait in play, then cards that dig. One-use mana (Lotus Petal,
+  // Treasures) is only spent on tutors and pieces. False when there is nothing useful to do.
+  function comboAct() {
+    let best = null;
+    const cache = {};
+    const sources = (kind, all) => {
+      const key = kind + all;
+      if (cache[key]) return cache[key];
+      const s = sourcesFor(kind, false);
+      if (all) return (cache[key] = s);
+      const keep = s.refs.map((x, k) => k).filter((k) => !(s.refs[k].isTreasure && !s.refs[k].fleeting) && !s.refs[k].L.noUntap);
+      const pickOf = (a) => keep.map((k) => a[k]);
+      return (cache[key] = { masks: pickOf(s.masks), refs: pickOf(s.refs), penalty: pickOf(s.penalty), slots: pickOf(s.slots) });
+    };
+    const consider = (score, cost, kind, act, allMana = false) => {
+      if (best && score <= best.score) return;
+      const srcs = sources(kind, allMana);
+      if (manaNeeded(cost) > srcs.masks.length) return;
+      const pay = payCost(srcs.masks, cost, srcs.penalty);
+      if (pay) best = { score, pay, srcs, act };
+    };
+    const short = manaShort(), missing = plan.missing;
+    const pool = command.length ? hand.concat(command) : hand;
+    const tutors = hand.filter((ci) => defs[ci].spell?.find && bestTarget(defs[ci].spell.find) !== null).length;
+    const seen = new Set();
+    pool.forEach((ci, i) => {
+      if (seen.has(ci)) return;
+      seen.add(ci);
+      const d = defs[ci], sp = d.spell;
+      const inHand = i < hand.length;
+      const needed = plan.held.has(ci) && hand.filter((x) => x === ci).length <= plan.held.get(ci);
+      if (inHand && !needed) {
+        for (const a of d.fromHand || NONE) {
+          if (a.find && !topSet) {
+            const t = bestTarget(a.find);
+            if (t !== null) consider(68, a.cost, 'ability', () => { hand.splice(i, 1); search(a.find, t); }, true);
+          }
+          if (a.draw && missing && worth(ci, true) < 40) consider(30, a.cost, 'ability', () => { hand.splice(i, 1); drawCards(a.draw); });
+        }
+      }
+      if (!sp || sp.noCost) return;
+      if (sp.legendary && perms.some((p) => p.def === d)) return;
+      if (sp.discardLand && landsInHand() < 2) return;
+      if (sp.effect?.discardIsCost && hand.length - 1 < sp.effect.discard) return;
+      const cost = effectiveCost(d, inHand ? i : -1);
+      const cast = (target = null) => (pay, srcs) => castAt(i, pay, srcs, false, target);
+      if (isPiece[ci]) {
+        const need = plan.best.line.needs.find((n) => n.ci === ci);
+        if (need && need.mode !== 'now' && need.mode !== 'hand' && sp.isPermanent && plan.held.has(ci)) consider(missing ? 58 : 66, cost, sp.kind, cast(), true);
+        if (needed || (holdIt[ci] && hand.filter((x) => x === ci).length < 2)) return;
+      }
+      const f = sp.find;
+      if (f && missing && !f.pact && !topSet && !(f.sacrifice && spareCreature(f.sacrifice) < 0)) {
+        const t = bestTarget(f);
+        // Two pieces short with mana to spare: the next draws may bring one of them, so wait and
+        // let the tutor find the other. (Short of mana, casting it now saves mana later.)
+        const wait = f.to !== 'top' && missing > 1 && tutors < missing && manaNeeded(cost) + plan.mana <= sources(sp.kind, true).masks.length;
+        if (t !== null && !wait) {
+          const full = f.byX ? { ...cost, generic: cost.generic + defs[t].spell.cmc } : cost;
+          consider(f.to === 'top' ? 62 : 70, full, sp.kind, (pay, srcs) => {
+            if (f.sacrifice) perms.splice(spareCreature(f.sacrifice), 1);
+            cast(t)(pay, srcs);
+          }, true);
+        }
+      }
+      const lasting = sp.isPermanent && (sp.mana || sp.treasure || sp.landToken || (sp.imprint && imprintable() >= 0));
+      if (lasting && manaNeeded(cost) === 0) consider(95, cost, sp.kind, cast());
+      else if (lasting || sp.ramp || sp.landFromHand) consider(short ? 75 : 6, cost, sp.kind, cast());
+      if (sp.effect && !(topSet && sp.effect.mayShuffle)) consider(missing ? 40 - sp.cmc + Math.min(9, sp.effect.look + sp.effect.draw) : 20 - sp.cmc, cost, sp.kind, cast());
+      if (sp.isPermanent && !lasting && !f) consider(2 - sp.cmc / 100, cost, sp.kind, cast());
+    });
+    if (needLand() && !landsInHand() && (!best || best.score < 72) && !topSet && landcycle() !== null) return true;
+    if (!best) return false;
+    if (best.act.length) best.act(best.pay, best.srcs);
+    else { tapFor(best.pay, best.srcs, 'ability'); best.act(); perms = perms.filter((x) => !(x.isTreasure && x.tapped)); }
+    return true;
+  }
+
+  // The missing piece a tutor should fetch: the one with the fewest copies left, then the cheapest.
+  function bestTarget(f) {
+    let pick = null, low = Infinity;
+    for (const w of plan.wantedList) {
+      if (!canFind(f, defs[w]) || !lib.includes(w)) continue;
+      if (f.to === 'play') {
+        // It must be able to wait in play.
+        const need = plan.all.flatMap((s) => (s.missing.includes(w) ? s.line.needs : [])).find((n) => n.ci === w);
+        if (!defs[w].spell || need.mode === 'now' || need.mode === 'hand') continue;
+      }
+      let copies = 0;
+      for (const x of lib) if (x === w) copies++;
+      const v = copies * 100 + (defs[w].spell?.cmc ?? 0);
+      if (v < low) { low = v; pick = w; }
+    }
+    return pick;
+  }
+
+  // Plays a turn's main phase for the combo. Returns true when the combo is complete.
+  function comboTurn(playLands) {
+    for (;;) {
+      makePlan();
+      if (!plan.missing && !comboFound) { comboFound = true; for (let t = turn; t <= turns; t++) st.comboHave[t]++; }
+      const won = canWin();
+      if (won) {
+        if (!comboFound) { comboFound = true; for (let t = turn; t <= turns; t++) st.comboHave[t]++; }
+        for (let t = turn; t <= turns; t++) st.comboWin[t]++;
+        st.comboLines[won.line.combo] = (st.comboLines[won.line.combo] || 0) + 1;
+        return true;
+      }
+      if (playLands()) continue;
+      if (!comboAct()) return false;
+    }
+  }
+  let comboFound = false;
+
+  // A combo deck also wants something to do with its hand: a piece, a tutor or a card that digs.
+  const actionCard = defs.map((d, i) => !!(isPiece[i] || d.spell?.find || d.spell?.effect));
+
   function mulligan() {
     let mulls = 0;
+    if (combo) { bf = []; perms = []; turn = 1; topSet = false; comboFound = false; }
     for (;;) {
       lib = deckList.slice();
       shuffle(lib, rng);
@@ -866,8 +1275,10 @@ export function simulateChunks(model, opts, from, to) {
       const lands = hand.filter((ci) => keepish[ci]).length;
       const realLands = hand.filter((ci) => landish[ci]).length;
       const range = keepRanges[size];
+      if (combo && size >= 6 && combo.mulligan !== 'lands' && !hand.some((ci) => actionCard[ci])) { mulls++; continue; }
       if (keepRule === 'strict' ? strictKeep(hand, size) : (!range || (lands >= range[0] && realLands <= range[1] && realLands >= 1))) {
         for (let k = 0; k < charged; k++) {
+          if (combo) { makePlan(); bottom(hand.splice(leastWorth(), 1)[0]); continue; }
           const landCount = hand.filter((ci) => landish[ci]).length;
           let pick = -1;
           if (landCount > Math.ceil((hand.length - 1) / 2)) {
@@ -894,27 +1305,43 @@ export function simulateChunks(model, opts, from, to) {
   // Batch means: the headline averages mix spells from the same games, which are
   // correlated, so their margin of error comes from the spread across the chunks.
   const batches = [];
-  const snap = { inHand: new Float64Array(defs.length), onCurve: new Float64Array(defs.length), enough: new Float64Array(defs.length), given: new Float64Array(defs.length), spent: 0, life: 0 };
+  const snap = { inHand: new Float64Array(defs.length), onCurve: new Float64Array(defs.length), enough: new Float64Array(defs.length), given: new Float64Array(defs.length), spent: 0, life: 0, win: new Float64Array(turns + 1) };
   let batchGames = 0;
   const closeBatch = () => {
     const d = (a, b) => tracked.map((i) => a[i] - b[i]);
     const b = weighted(defs, tracked, d(st.inHand, snap.inHand), d(st.onCurve, snap.onCurve), d(st.enough, snap.enough), d(st.onCurveGivenEnough, snap.given));
     // The score() of this batch alone, for telling a real difference between two decks from noise.
     b.score = b.castOnCurve + 0.004 * (st.spent[turns] - snap.spent) / batchGames - 0.003 * (st.life - snap.life) / batchGames;
+    if (combo) {
+      let w = 0;
+      for (let t = 1; t <= turns; t++) { w += st.comboWin[t] - snap.win[t]; snap.win[t] = st.comboWin[t]; }
+      b.combo = w / batchGames / turns;
+      b.score = b.combo;
+    }
     batches.push(b);
     snap.spent = st.spent[turns]; snap.life = st.life; batchGames = 0;
     snap.inHand.set(st.inHand); snap.onCurve.set(st.onCurve); snap.enough.set(st.enough); snap.given.set(st.onCurveGivenEnough);
   };
 
+  function endTurn() {
+    for (const ci of expiring) { const i = hand.lastIndexOf(ci); if (i >= 0) hand.splice(i, 1); }
+    expiring.length = 0;
+    expiring.push(...expiringNext);
+    expiringNext.length = 0;
+    if (perms.some((x) => x.fleeting)) perms = perms.filter((x) => !x.fleeting); // mana empties at end of turn
+  }
+
   function playGame(g) {
     batchGames++;
     const onPlay = mode === 'both' ? g % 2 === 0 : mode === 'play';
-    mulligan();
     command = commandList.slice();
+    mulligan();
     bf = [];
     perms = [];
     grave = [];
     pendingDiscard = 0;
+    pendingDraw = 0;
+    topSet = false;
     expiring = [];
     expiringNext = [];
     seenTurn.fill(0);
@@ -944,17 +1371,25 @@ export function simulateChunks(model, opts, from, to) {
         if (x.treasureTurns) makeTreasures(x.treasureTurns.filter((t) => t === turn).length);
       }
       if (pendingDiscard) { discardRandom(pendingDiscard); pendingDiscard = 0; }
+      if (pendingDraw) { drawCards(pendingDraw); pendingDraw = 0; }
       if (!(onPlay && turn === 1)) drawCards(1);
       let landsPlayed = 0;
       const playLands = () => {
         let drops = 1;
         for (const x of perms) drops += x.extraLand || 0;
+        const before = landsPlayed;
         while (landsPlayed < drops && landsInHand() && chooseAndPlayLand()) landsPlayed++;
+        return landsPlayed > before;
       };
+      if (combo) {
+        if (comboTurn(playLands)) return;
+        endTurn();
+        continue;
+      }
       let spent = 0;
       // No land in hand: try cheap draw spells first to find one.
       while (!landsInHand()) {
-        const used = castOne(true);
+        const used = castOne(true) ?? landcycle();
         if (used === null) break;
         spent += used;
       }
@@ -987,11 +1422,7 @@ export function simulateChunks(model, opts, from, to) {
         playLands();
       }
       if (sinks) spent += useSinks();
-      for (const ci of expiring) { const i = hand.lastIndexOf(ci); if (i >= 0) hand.splice(i, 1); }
-      expiring.length = 0;
-      expiring.push(...expiringNext);
-      expiringNext.length = 0;
-      if (perms.some((x) => x.fleeting)) perms = perms.filter((x) => !x.fleeting); // mana empties at end of turn
+      endTurn();
       spentTotal += spent;
       st.spent[turn] += spentTotal;
       // opts.floodCheck = { turn, lands }: a second flood measure, lands in play + in hand
@@ -1020,10 +1451,30 @@ export function finishSimulation(model, opts, parts) {
   const batches = [];
   for (const p of parts) {
     for (const k of SCALAR_STATS) st[k] += p.st[k];
+    for (const [k, n] of Object.entries(p.st.comboLines)) st.comboLines[k] = (st.comboLines[k] || 0) + n;
     for (const k of [...TURN_STATS, ...CARD_STATS]) for (let i = 0; i < st[k].length; i++) st[k][i] += p.st[k][i];
     batches.push(...p.batches);
   }
-  return summarize({ ...st, games, turns, batches }, defs, tracked, { wantLands, floodAt }, curveTurn);
+  const result = summarize({ ...st, games, turns, batches }, defs, tracked, { wantLands, floodAt }, curveTurn);
+  if (opts.combo) result.combo = comboSummary(st, games, turns, batches);
+  return result;
+}
+
+// By turn: win, the chance the combo has been completed by then, and have, the chance all its
+// pieces had been found by then (or a tutor for the last one), with or without the mana.
+// score is the average of win over the turns, so winning earlier and more often both raise it.
+// The turn-by-turn rest of the result isn't meaningful for a combo run.
+function comboSummary(st, games, turns, batches) {
+  const rows = [];
+  for (let t = 1; t <= turns; t++) {
+    const win = st.comboWin[t] / games;
+    rows.push({ turn: t, win, moe: moe(win, games), have: st.comboHave[t] / games });
+  }
+  const score = rows.reduce((a, r) => a + r.win, 0) / turns;
+  const won = rows[turns - 1].win;
+  // Average turn among the games that got there.
+  const avgTurn = won ? (turns + 1 - (score * turns) / won) : null;
+  return { turns: rows, score, scoreMoe: batchMoe(batches, 'combo', 0), avgTurn, byCombo: st.comboLines };
 }
 
 // Spells whose cost reduction we can't model would skew the on-curve average.
@@ -1122,6 +1573,8 @@ function summarize(st, defs, tracked, extra, curveTurn) {
 // Single number used to compare manabases: how often spells are castable on curve,
 // plus a small reward for mana actually used (punishes tapped lands and stumbles),
 // minus a small cost for life paid to shocks and painlands.
+// For a combo run it is how early and how often the combo comes together.
 export function score(result) {
+  if (result.combo) return result.combo.score;
   return result.castOnCurve + 0.004 * result.manaSpent - 0.003 * result.lifePaidPerGame;
 }

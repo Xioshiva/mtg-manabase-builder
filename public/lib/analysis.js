@@ -1,11 +1,12 @@
 // Ties everything together: card data + parsed list -> recommendation + simulations.
-import { normalizeCard, basicLandDef, isBasicName, BASIC_BY_COLOR, describeEffect, landSummary, landColors } from './cards.js';
+import { normalizeCard, basicLandDef, isBasicName, BASIC_BY_COLOR, describeEffect, describeTutor, landSummary, landColors } from './cards.js';
 import { COLOR_ORDER, COLOR_BITS, colorsToMask } from './mana.js';
 import { colorDemand } from './sim.js';
 import { inlineSimulator } from './pool.js';
 import { deckStats, recommendLandCount, sourcesNeeded, countSources, splitBasics, ensureBasics } from './recommend.js';
 import { optimizeLands, landCountSweep, pickCandidates, pairedGain } from './optimize.js';
 import { cardKey } from './decklist.js';
+import { parseCombos, resolveCombos } from './combo.js';
 
 // The deck's commanders: its Commander section or, in a commander format, a sideboard of one
 // or two cards (MTGO exports, MTGTop8's included, list the commander as the sideboard).
@@ -108,10 +109,17 @@ export function lockedLandIndexes(cards, names) {
 // card draw, graveyard hate, ...) stay as they are, since the simulator can't value that.
 // lockedLands: names of lands the user locked; they keep their decklist counts in both
 // modes and the search never swaps them.
+// combo: { text, turns, optimize }: also simulate how fast the deck completes a combo (see
+// combo.js for the text), over that many turns. With optimize (the default) the search looks for
+// the lands that complete it earliest and most often, instead of the best curve.
 // sim: where the simulations run (see pool.js); by default on this thread.
-export async function runAnalysis({ model, mode = 'analyze', candidateCards = [], games = 4000, play = 'both', optimize = true, keepUtility = true, lockedLands = [], landCount: landOverride, onProgress = () => {}, sim = inlineSimulator }) {
-  const simOpts = { play };
-  const simulateOne = async (cs) => (await sim.simulateMany({ cards: cs, format: model.format }, [null], { ...simOpts, games: optimize ? Math.max(games, 4000) : games }))[0];
+export async function runAnalysis({ model, mode = 'analyze', candidateCards = [], games = 4000, play = 'both', optimize = true, keepUtility = true, lockedLands = [], landCount: landOverride, combo = null, onProgress = () => {}, sim = inlineSimulator }) {
+  const curveOpts = { play };
+  const comboRead = combo?.text?.trim() ? resolveCombos(parseCombos(combo.text), model.cards) : null;
+  const comboOpts = comboRead?.lines.length ? { play, turns: combo.turns ?? 8, combo: { lines: comboRead.lines } } : null;
+  const forCombo = !!comboOpts && combo.optimize !== false;
+  const simOpts = forCombo ? comboOpts : curveOpts;
+  const simulateOne = async (cs) => (await sim.simulateMany({ cards: cs, format: model.format }, [null], { ...curveOpts, games: optimize ? Math.max(games, 4000) : games }))[0];
   const format = model.format;
   let cards = model.cards.map((d) => ({ ...d }));
   const colors = deckColors(cards);
@@ -119,7 +127,10 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
   const rec = recommendLandCount(format, stats);
   const demand = colorDemand(cards);
 
-  const drawSpells = cards.filter((d) => d.spell && d.spell.effect).map((d) => ({ name: d.name, count: d.count, cmc: d.spell.cmc, effect: describeEffect(d.spell.effect) }));
+  const drawSpells = cards.filter((d) => d.spell && (d.spell.effect || d.spell.find || d.fromHand?.some((a) => a.find))).map((d) => ({
+    name: d.name, count: d.count, cmc: d.spell.cmc,
+    effect: [describeEffect(d.spell.effect), describeTutor(d.spell.find), ...(d.fromHand || []).map((a) => a.find && `from hand: ${describeTutor(a.find)}`)].filter(Boolean).join('; '),
+  }));
   const notes = [];
   for (const d of cards) for (const n of d.notes) notes.push(`${d.name}: ${n}`);
 
@@ -140,6 +151,10 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
   if (currentLands > 0) {
     onProgress({ stage: 'Simulating your manabase' });
     current = { lands: landRows(userCards), sources: countSources(userCards), sim: await simulateOne(userCards) };
+    if (comboOpts) {
+      onProgress({ stage: 'Playing for the combo' });
+      current.combo = (await sim.simulateMany({ cards: userCards, format }, [null], { ...comboOpts, games: Math.max(games, 4000) }))[0].combo;
+    }
   }
 
   // Locked lands keep their counts; only the deck's own lands can be locked.
@@ -246,18 +261,20 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
     const found = [];
     for (const list of starts) found.push((await search(list)).cards.map((d) => d.count));
     onProgress({ stage: 'Checking the suggested manabase' });
-    const checked = await sim.simulateMany(base, found, { ...simOpts, games: Math.max(games, 4000) });
+    const check = (opts) => sim.simulateMany(base, found, { ...opts, games: Math.max(games, 4000) });
+    const checked = await check(simOpts);
     let pick = 0;
     if (checked.length > 1) {
       const { gain, se } = pairedGain(checked[0], checked[1]);
       if (gain > Math.max(0.002, 2 * se)) pick = 1;
     }
     cards = cards.map((d, i) => ({ ...d, count: found[pick][i] }));
-    suggested = { lands: landRows(cards), sources: countSources(cards), sim: checked[pick], changes: landChanges(cards, userCards.map((d) => d.count)), rebuilt: pick === 1, kept, locked };
+    suggested = { lands: landRows(cards), sources: countSources(cards), sim: forCombo ? (await check(curveOpts))[pick] : checked[pick], changes: landChanges(cards, userCards.map((d) => d.count)), rebuilt: pick === 1, kept, locked };
+    if (comboOpts) suggested.combo = (forCombo ? checked : await check(comboOpts))[pick].combo;
   }
 
   onProgress({ stage: 'Comparing land counts' });
-  const sweep = await landCountSweep({ cards, format }, [-2, -1, 0, 1, 2], { games: Math.min(games, 3000), sim, simOpts });
+  const sweep = await landCountSweep({ cards, format }, [-2, -1, 0, 1, 2], { games: Math.min(games, 3000), sim, simOpts: curveOpts, comboOpts });
 
   return {
     format: format.name,
@@ -272,5 +289,6 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
     current,
     suggested,
     sweep,
+    combo: comboRead ? { pieces: comboRead.pieces, problems: comboRead.problems, turns: comboOpts?.turns, optimized: forCombo && optimize } : null,
   };
 }

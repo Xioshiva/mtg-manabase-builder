@@ -55,7 +55,7 @@ export async function searchLands(colors, legalityKey, { fetchImpl = globalThis.
 }
 
 // Keep only the fields the builder reads, so card data is small enough to cache.
-const FIELDS = ['name', 'layout', 'mana_cost', 'cmc', 'type_line', 'oracle_text', 'produced_mana', 'color_identity', 'legalities'];
+const FIELDS = ['name', 'layout', 'mana_cost', 'cmc', 'type_line', 'oracle_text', 'produced_mana', 'color_identity', 'legalities', 'power', 'toughness'];
 const IMAGE_SIZES = ['small', 'normal'];
 
 // { small, normal } from Scryfall's image_uris, or undefined when it has neither.
@@ -73,7 +73,7 @@ export function trimCard(c) {
   if (images) out.image_uris = images;
   if (c.card_faces) {
     out.card_faces = c.card_faces.map((f) => {
-      const face = { name: f.name, mana_cost: f.mana_cost, cmc: f.cmc, type_line: f.type_line, oracle_text: f.oracle_text };
+      const face = { name: f.name, mana_cost: f.mana_cost, cmc: f.cmc, type_line: f.type_line, oracle_text: f.oracle_text, power: f.power, toughness: f.toughness };
       const faceImages = trimImages(f.image_uris);
       if (faceImages) face.image_uris = faceImages;
       return face;

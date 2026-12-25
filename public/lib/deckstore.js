@@ -1,5 +1,5 @@
 // Saved decks in the browser's localStorage (or any object with getItem/setItem).
-// Stored as one JSON array of {name, text, format, locks, savedAt} under KEY.
+// Stored as one JSON array of {name, text, format, locks, combo, savedAt} under KEY.
 export const KEY = 'manabase-saved-decks-v1';
 
 const REFUSED = 'The browser refused to store the deck (private browsing, blocked site data or full storage).';
@@ -19,6 +19,7 @@ function cleanEntry(e) {
     text: typeof e.text === 'string' ? e.text : '',
     format: e.format ?? null,
     locks: Array.isArray(e.locks) ? e.locks.filter((l) => typeof l === 'string') : [],
+    combo: typeof e.combo === 'string' ? e.combo : '',
     savedAt: Number.isFinite(e.savedAt) ? e.savedAt : 0,
   };
 }
@@ -62,8 +63,8 @@ export function createDeckStore(storage = browserStorage()) {
     },
 
     // Adds the deck, or replaces the one with the same name. Returns the stored entry.
-    save({ name, text = '', format = null, locks = [], savedAt = Date.now() } = {}) {
-      const entry = cleanEntry({ name: String(name ?? ''), text, format, locks, savedAt });
+    save({ name, text = '', format = null, locks = [], combo = '', savedAt = Date.now() } = {}) {
+      const entry = cleanEntry({ name: String(name ?? ''), text, format, locks, combo, savedAt });
       if (!entry) throw new Error('Give the deck a name.');
       const { ok, decks } = read();
       // Writing after a failed read would wipe the other saved decks.

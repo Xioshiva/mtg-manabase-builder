@@ -112,7 +112,12 @@ test('manaSinks spends spare mana on X counters, Offspring, flashback, Mutagens 
   const turtle = spell('Turtle', '{1}{G}', 2, 8, { text: 'When this creature enters, create a Mutagen token.' });
   assert.ok(gain(turtle, big(28), basicLandDef('G', 24)) > 0.3);
   const hulk = spell('Hulk', '{1}{G}', 2, 8, { type: 'Artifact Creature — Construct', text: 'When this creature enters, you may search your library for up to two artifact, creature, and/or enchantment cards with mana value 1 or less, reveal them, put them into your hand, then shuffle.' });
-  assert.ok(gain(hulk, spell('Elf', '{G}', 1, 8), big(20), basicLandDef('G', 24)) > 0.3);
+  // Tutors find something to cast with or without the option; compare with the same creature without its search.
+  const bear = spell('Bear', '{1}{G}', 2, 8, { type: 'Artifact Creature — Construct' });
+  for (const manaSinks of [false, true]) {
+    const spent = (d) => simulate(deck(d, spell('Elf', '{G}', 1, 8), big(20), basicLandDef('G', 24)), { games: 3000, seed: 7, manaSinks }).turns[4].manaSpent;
+    assert.ok(spent(hulk) > spent(bear) + 0.3, `manaSinks ${manaSinks}`);
+  }
 
   const temple = normalizeCard({ name: 'Temple', type_line: 'Land', oracle_text: '{T}: Add {W}.\n{3}{W}, {T}: Put a +1/+1 counter on each creature you control.', legalities: { standard: 'legal' } }, 12);
   assert.ok(gain(temple, big(36), basicLandDef('W', 12)) > 0.3);

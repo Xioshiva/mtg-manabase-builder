@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Command line version: node cli.js deck.txt|moxfield-url|mtgtop8-url [--format standard] [--mode analyze|build]
 //   [--games 5000] [--play both|play|draw] [--lands N] [--no-optimize] [--swap-utility] [--cards cards.json]
-//   [--threads N]
+//   [--threads N] [--combo "Card A + Card B / Card C"] [--turns 8] [--for combo|curve]
+// --combo (repeatable) also reports how fast the deck completes that combo, and searches for the
+// lands that complete it soonest unless you add --for curve. See public/lib/combo.js for the format.
 // --threads sets how many CPU threads run simulations (default: all of them, at most 64).
 // --cards reads Scryfall card JSON from a file instead of the network (lands in it that
 // aren't in the deck are offered to the optimizer).
@@ -47,6 +49,7 @@ if (optimize && !cardFile) {
     candidateCards = await searchLands(colors, format.legalityKey);
   }
 }
+const comboText = args.flatMap((a, i) => (a === '--combo' && args[i + 1] ? [args[i + 1]] : [])).join('\n');
 const threads = parseThreads(opt('--threads'));
 const sim = createNodeSimulator(threads);
 process.stderr.write(`Simulating on ${threads} thread${threads === 1 ? '' : 's'}\n`);
@@ -55,6 +58,7 @@ try {
   r = await runAnalysis({
     model: built.model, mode: opt('--mode', 'analyze'), candidateCards, optimize, keepUtility: !args.includes('--swap-utility'),
     games: Number(opt('--games', 10000)), play: opt('--play', 'both'), landCount: Number(opt('--lands', 0)) || undefined, sim,
+    combo: comboText ? { text: comboText, turns: Number(opt('--turns', 8)), optimize: opt('--for', 'combo') !== 'curve' } : null,
     onProgress: (p) => process.stderr.write(`\r${p.stage}${p.iter ? ` (step ${p.iter})` : ''}…          `),
   });
 } finally {
@@ -67,6 +71,7 @@ for (const w of [...built.warnings, ...built.unknown.map((n) => `Not found: ${n}
 console.log(`\n${format.name} · colors ${r.colors.join('')} · avg mana value ${r.stats.avgCmc.toFixed(2)} · ${r.stats.cheapDrawOrRamp} cheap draw/ramp`);
 console.log(`Recommended lands: ${r.recommendedLands.count} (formula ${r.recommendedLands.exact.toFixed(1)}). You play ${r.currentLands}. Simulated with ${r.landCount}.`);
 console.log('Sources needed (90%): ' + r.colors.map((c) => `${c} ${r.sourcesNeeded.need[c]}`).join(', '));
+for (const p of r.combo?.problems ?? []) console.log('! ' + p);
 const show = (title, x) => {
   if (!x) return;
   console.log(`\n${title}: ` + r.colors.map((c) => `${c} ${x.sources[c]}`).join(', ') + ' sources');
@@ -75,6 +80,10 @@ const show = (title, x) => {
   const pm = (x) => `±${(x * 100).toFixed(1)}`;
   console.log(`  castable on curve ${pct(s.castOnCurve)} ${pm(s.castOnCurveMoe)} · colors OK given lands ${pct(s.colorConsistency)} ${pm(s.colorConsistencyMoe)} · 4th land T4 ${pct(s.turns[3].hitLandDrop)} ${pm(s.turns[3].hitLandDropMoe)}`);
   console.log(`  mana by T7 ${s.manaSpent.toFixed(1)} ±${s.manaSpentMoe.toFixed(1)} · mulligan ${pct(s.mulliganRate)} · flood ${pct(s.floodRate)} · life paid per game ${s.lifePaidPerGame.toFixed(1)}`);
+  if (x.combo) {
+    console.log('  combo by turn: ' + x.combo.turns.map((t) => `T${t.turn} ${(t.win * 100).toFixed(1)}%`).join(' · '));
+    console.log('  pieces found:  ' + x.combo.turns.map((t) => `T${t.turn} ${(t.have * 100).toFixed(1)}%`).join(' · '));
+  }
 };
 show('Your manabase', r.current);
 show('Suggested manabase', r.suggested);
@@ -84,5 +93,5 @@ console.log(`\n${main.sim.games} games per manabase; ± is the 95% margin of err
 console.log('\nOn-curve castability (when held on its turn):');
 for (const s of main.sim.spells.sort((a, b) => a.cmc - b.cmc)) console.log(`  ${pct(s.onCurve)} ±${(s.onCurveMoe * 100).toFixed(1).padStart(4)}  MV${s.cmc} ${s.copies}x ${s.name}${s.isDraw ? ' (draw)' : ''}${s.domain ? ' (domain, left out of the average)' : s.costReduction ? ' (cost reduction not modelled)' : ''}${s.curveTurn !== s.cmc ? ` (checked turn ${s.curveTurn})` : ''}`);
 console.log('\nLand count sweep:');
-for (const s of r.sweep) console.log(`  ${s.lands} lands: on curve ${pct(s.castOnCurve)} · 4th land T4 ${pct(s.fourthLandOnTurn4)} · flood ${pct(s.floodRate)} · mana by T7 ${s.manaSpent.toFixed(1)}`);
+for (const s of r.sweep) console.log(`  ${s.lands} lands: on curve ${pct(s.castOnCurve)} · 4th land T4 ${pct(s.fourthLandOnTurn4)} · flood ${pct(s.floodRate)} · mana by T7 ${s.manaSpent.toFixed(1)}${s.combo ? ` · combo by T${s.combo.turns.length} ${pct(s.combo.turns.at(-1).win)}, by T${Math.ceil(s.combo.turns.length / 2)} ${pct(s.combo.turns[Math.ceil(s.combo.turns.length / 2) - 1].win)}` : ''}`);
 if (r.drawSpells.length) console.log('\nDraw spells: ' + r.drawSpells.map((d) => `${d.name} (${d.effect})`).join('; '));

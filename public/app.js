@@ -8,12 +8,13 @@ import { recognizeDeckLink } from './lib/importers.js';
 import { buildModel, runAnalysis, commandersOf } from './lib/analysis.js';
 import { createSimPool } from './lib/pool.js';
 import { createDeckStore } from './lib/deckstore.js';
+import { parseCombos, resolveCombos } from './lib/combo.js';
 import { landOptions, landsForColor } from './lib/lands.js';
 import { renderEditor, bindEditor, isLandCard } from './editor.js';
 
 const $ = (id) => document.getElementById(id);
-const CACHE_KEY = 'manabase-card-cache-v2'; // v2 keeps image links
-try { localStorage.removeItem('manabase-card-cache-v1'); } catch {}
+const CACHE_KEY = 'manabase-card-cache-v3'; // v3 keeps power and toughness
+try { for (const v of [1, 2]) localStorage.removeItem(`manabase-card-cache-v${v}`); } catch {}
 const SAMPLE = `Deck
 4 Opt
 4 Consider
@@ -98,7 +99,7 @@ function deckColorsOf(entries, map) {
 
 // Nonbasic lands legal in the format within the deck's colors (cached for the session).
 async function legalLands(format, colors) {
-  const key = `manabase-lands-v2-${format.legalityKey}-${colors.join('')}`;
+  const key = `manabase-lands-v3-${format.legalityKey}-${colors.join('')}`;
   let lands = null;
   try { lands = JSON.parse(sessionStorage.getItem(key) || 'null'); } catch {}
   if (!lands) {
@@ -172,6 +173,40 @@ function shortHints(r) {
   return lines.length ? `<h3>Dual lands that would help</h3><ul class="notes">${lines.join('')}</ul><p class="muted">All legal in ${esc(r.format)}. Add them from the card view with +.</p>` : '';
 }
 
+// What the simulator understood of the typed combos.
+const MODE_TEXT = { now: 'cast on the winning turn', any: 'cast any turn', early: 'in play a turn before', hand: 'only in hand', mana: 'on the winning turn' };
+function comboPieces(pieces) {
+  return pieces.map((c) => c.pieces.map((p) => `<b>${p.names.map(esc).join(' or ')}</b> (${MODE_TEXT[p.mode]})`).join(' + ')).join('<br>');
+}
+
+function comboSection(r, cur, sug) {
+  const info = r.combo;
+  if (!info) return '';
+  const problems = info.problems.length ? `<ul class="notes">${info.problems.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : '';
+  const main = sug || cur;
+  if (!main?.combo) return `<section class="panel"><h2>Combo</h2>${problems}</section>`;
+  const c = main.combo, old = cur && sug ? cur.combo : null;
+  const last = c.turns[c.turns.length - 1];
+  const half = c.turns.find((t) => t.win >= 0.5);
+  const gap = last.have - last.win;
+  const by = Object.entries(c.byCombo);
+  const share = by.length > 1 ? `<p class="muted">Which one wins: ${by.sort((a, b) => b[1] - a[1]).map(([k, n]) => `${esc(info.pieces[k].text)} ${pct(n / by.reduce((a, x) => a + x[1], 0))}`).join(', ')}.</p>` : '';
+  const best = r.sweep.filter((s) => s.combo).sort((a, b) => b.combo.score - a.combo.score)[0];
+  const here = r.sweep.find((s) => s.delta === 0);
+  const count = best && here?.combo && best.combo.score - here.combo.score > 2 * here.combo.scoreMoe
+    ? `<p>With <b>${best.lands} lands</b> it gets there more often still (${pct(best.combo.turns[c.turns.length - 1].win)} by turn ${last.turn}). See “More or fewer lands?” below.</p>` : '';
+  return `<section class="panel"><h2>Combo by turn</h2>${problems}
+    <p>${comboPieces(info.pieces)}</p>
+    <p>${half ? `At least half your games have completed it by <b>turn ${half.turn}</b>.` : `It is completed by turn ${last.turn} in <b>${pct(last.win)}</b> of games.`}
+    ${c.avgTurn ? `When it comes together, that is on turn <b>${c.avgTurn.toFixed(1)}</b> on average.` : ''}
+    ${gap > 0.02 ? `In ${pct(gap)} of games all the pieces were found by turn ${last.turn} but not the mana or colors for them.` : ''}</p>
+    <div class="table-wrap"><table class="odds"><tr><th class="n">By turn</th>${old ? '<th class="n">Yours</th>' : ''}<th class="n">${sug ? 'Suggested' : 'Completed'}</th><th></th><th class="n">Pieces found</th></tr>
+    ${c.turns.map((t, k) => `<tr><td class="n">${t.turn}</td>${old ? `<td class="n">${pct(old.turns[k].win)}</td>` : ''}<td class="n"><b>${pct(t.win)}</b> ${pm(t.moe, pts)}</td>
+      <td class="wide"><div class="bar"><span class="have" style="width:${(t.have * 100).toFixed(1)}%"></span><span style="width:${(t.win * 100).toFixed(1)}%"></span></div></td><td class="n muted">${pct(t.have)}</td></tr>`).join('')}
+    </table></div>
+    <p class="muted">Dark bar: completed. Light bar: every piece found, with or without the mana. No opponent is simulated, so nothing gets countered or destroyed; read these as the best case.${info.optimized ? ' The suggested lands were picked for the combo, not for casting the rest of the deck on curve.' : ''}</p>${share}${count}</section>`;
+}
+
 let lastResult = null;
 function clearResults() {
   lastResult = null;
@@ -217,6 +252,8 @@ function render(r) {
       </div>` : ''}
     </div></section>`);
 
+  html.push(comboSection(r, cur, sug));
+
   const spellsCur = cur ? new Map(cur.sim.spells.map((s) => [s.name, s])) : new Map();
   const main = sug || cur;
   html.push(`<section class="panel"><h2>Can you cast each spell on curve?</h2>
@@ -243,11 +280,11 @@ function render(r) {
 
   html.push(`<section class="panel"><h2>More or fewer lands?</h2>
     <p class="muted">Same deck with a few lands added (cutting the most expensive spells) or removed (replaced by a generic two-drop).</p>
-    <div class="table-wrap"><table><tr><th class="n">Lands</th><th class="n">Castable on curve</th><th class="n">4th land on turn 4</th><th class="n">Flooded</th><th class="n">Mana spent by T7</th></tr>
-    ${r.sweep.map((s) => `<tr${s.delta === 0 ? ' style="font-weight:700"' : ''}><td class="n">${s.lands}</td><td class="n">${pct(s.castOnCurve)}</td><td class="n">${pct(s.fourthLandOnTurn4)}</td><td class="n">${pct(s.floodRate)}</td><td class="n">${s.manaSpent.toFixed(1)}</td></tr>`).join('')}
+    <div class="table-wrap"><table><tr><th class="n">Lands</th><th class="n">Castable on curve</th><th class="n">4th land on turn 4</th><th class="n">Flooded</th><th class="n">Mana spent by T7</th>${r.combo?.turns ? `<th class="n">Combo by T${Math.ceil(r.combo.turns / 2)}</th><th class="n">Combo by T${r.combo.turns}</th>` : ''}</tr>
+    ${r.sweep.map((s) => `<tr${s.delta === 0 ? ' style="font-weight:700"' : ''}><td class="n">${s.lands}</td><td class="n">${pct(s.castOnCurve)}</td><td class="n">${pct(s.fourthLandOnTurn4)}</td><td class="n">${pct(s.floodRate)}</td><td class="n">${s.manaSpent.toFixed(1)}</td>${s.combo ? `<td class="n">${pct(s.combo.turns[Math.ceil(r.combo.turns / 2) - 1].win)}</td><td class="n">${pct(s.combo.turns[r.combo.turns - 1].win)}</td>` : ''}</tr>`).join('')}
     </table></div></section>`);
 
-  html.push(`<section class="panel"><h2>Draw and selection spells the simulator casts</h2>
+  html.push(`<section class="panel"><h2>Draw spells and tutors</h2>
     ${r.drawSpells.length ? `<div class="table-wrap"><table><tr><th>Card</th><th class="n">Copies</th><th class="n">MV</th><th>Read as</th></tr>
     ${r.drawSpells.map((d) => `<tr><td>${esc(d.name)}</td><td class="n">${d.count}</td><td class="n">${d.cmc}</td><td>${esc(d.effect)}</td></tr>`).join('')}</table></div>` : '<p class="muted">None found in this list.</p>'}
     ${r.notes.length ? `<h3>Notes</h3><ul class="notes">${[...new Set(r.notes)].map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
@@ -304,6 +341,7 @@ async function run() {
       games: Number($('games').value), play: $('play').value,
       landCount: Number($('landCount').value) || undefined, optimize: $('optimize').checked, keepUtility: $('keepUtility').checked,
       lockedLands: parsed.main.filter((e) => state.locks.has(cardKey(e.name))).map((e) => e.name),
+      combo: $('combo').value.trim() ? { text: $('combo').value, turns: Number($('comboTurns').value), optimize: $('comboGoal').value === 'combo' } : null,
       sim: pool,
       onProgress: (p) => { if (id === runId) setStatus(`${p.stage}${p.iter ? ` (step ${p.iter})` : ''} on ${threads}…`); },
     });
@@ -375,6 +413,7 @@ let typing = null; // pending update from the text box
 function startNewDeck(name) {
   clearResults();
   openedName = null;
+  setCombo('');
   $('deckName').value = name;
   $('savedDecks').value = '';
   $('deleteDeck').disabled = true;
@@ -393,10 +432,45 @@ function saveWorkingDeck() {
     localStorage.setItem('manabase-deck', $('deck').value);
     localStorage.setItem('manabase-locks', JSON.stringify([...state.locks]));
     localStorage.setItem('manabase-format', $('format').value);
+    localStorage.setItem('manabase-combo', $('combo').value);
   } catch {}
 }
 
+// ---- The combo box ----
+function setCombo(text) {
+  $('combo').value = text;
+  $('comboBox').open = !!text;
+  readCombo();
+}
+
+// Shows how the typed combo is understood, using the cards already looked up.
+function readCombo() {
+  const names = [...state.deck.commander, ...state.deck.main].filter((e) => !isBasicName(e.name));
+  const chosen = $('comboCard').value;
+  $('comboCard').innerHTML = names.length ? names.map((e) => e.name).sort((a, b) => a.localeCompare(b)).map((n) => `<option>${esc(n)}</option>`).join('') : '<option value="">Load a deck first</option>';
+  if (names.some((e) => e.name === chosen)) $('comboCard').value = chosen;
+  const combos = parseCombos($('combo').value);
+  if (!combos.length) { $('comboRead').innerHTML = ''; return; }
+  const defs = [...state.deck.commander, ...state.deck.main].map((e) => ({ e, c: state.cards.get(cardKey(e.name)) })).filter((x) => x.c).map((x) => normalizeCard(x.c, x.e.count));
+  if (!defs.length) return;
+  const { pieces, problems } = resolveCombos(combos, defs);
+  $('comboRead').innerHTML = comboPieces(pieces) + problems.map((p) => `<span class="bad">${esc(p)}</span>`).join('');
+}
+
+$('combo').addEventListener('input', () => { readCombo(); saveWorkingDeck(); });
+$('comboBox').addEventListener('click', (e) => {
+  const how = e.target.dataset?.combo;
+  const card = $('comboCard').value;
+  if (!how || !card) return;
+  const text = $('combo').value.trimEnd();
+  const joint = { and: ' + ', or: ' / ', new: '\n' }[how];
+  $('combo').value = text ? text + joint + card : card;
+  readCombo();
+  saveWorkingDeck();
+});
+
 function drawEditor() {
+  readCombo();
   renderEditor($('editor'), {
     deck: state.deck, cards: state.cards, locks: state.locks, notFound: notOnScryfall, formatName: FORMATS[$('format').value].name,
     landOptions: state.lands.options, showAllLands: state.showAllLands, landsOpen: state.landsOpen,
@@ -545,6 +619,7 @@ $('savedDecks').addEventListener('change', () => {
   clearResults();
   openedName = entry.name;
   $('deckName').value = entry.name;
+  setCombo(entry.combo);
   setDeckText(entry.text);
   showView('cards');
   setStatus(`Opened "${entry.name}".`);
@@ -553,12 +628,13 @@ $('saveDeck').addEventListener('click', () => {
   flushTyping();
   // Saving under the name of a different saved deck replaces it, so ask first.
   const other = store.get($('deckName').value);
-  if (other && other.name.toLowerCase() !== (openedName || '').toLowerCase() && other.text !== $('deck').value
+  if (other && other.name.toLowerCase() !== (openedName || '').toLowerCase() && (other.text !== $('deck').value || other.combo !== $('combo').value.trim())
     && !confirm(`You already have a saved deck called "${other.name}". Replace it with this one?`)) return;
   try {
     const saved = store.save({
       name: $('deckName').value, text: $('deck').value, format: $('format').value,
       locks: state.deck.main.filter((e) => state.locks.has(cardKey(e.name))).map((e) => e.name),
+      combo: $('combo').value.trim(),
     });
     openedName = saved.name;
     listSaved(saved.name);
@@ -592,6 +668,7 @@ try {
   if (f && FORMATS[f]) $('format').value = f;
   state.locks = new Set(JSON.parse(localStorage.getItem('manabase-locks') || '[]'));
   $('deck').value = localStorage.getItem('manabase-deck') || '';
+  setCombo(localStorage.getItem('manabase-combo') || '');
 } catch {}
 state.deck = parseDecklist($('deck').value);
 showView(state.deck.main.length ? 'cards' : 'text');

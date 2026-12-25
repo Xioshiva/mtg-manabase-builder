@@ -136,6 +136,9 @@ export async function landCountSweep(model, deltas, opts = {}) {
     spell: { cost: { generic: 2, pips: [], twobrid: [], x: 0 }, cmc: 2, isCreature: true, effect: null },
   };
   const base = [...cloneCards(model.cards), filler];
+  // For a combo deck, cut a card that does nothing for the combo if there is one.
+  const pieces = new Set((opts.comboOpts?.combo.lines ?? []).flatMap((l) => l.needs.map((n) => n.ci)));
+  const cutOrder = (d, i) => (pieces.has(i) ? -1000 : 0) - (pieces.size && (d.spell.effect || d.spell.find || d.spell.mana || d.spell.etbMana) ? 100 : 0) + d.spell.cmc;
   for (const delta of deltas) {
     const cards = cloneCards(base);
     const fillerIdx = cards.length - 1;
@@ -149,7 +152,7 @@ export async function landCountSweep(model, deltas, opts = {}) {
         cards[b[b.length - 1]].count++;
         let worst = -1;
         cards.forEach((d, i) => {
-          if (d.spell && !d.filler && !d.commander && d.count > 0 && (worst < 0 || d.spell.cmc > cards[worst].spell.cmc)) worst = i;
+          if (d.spell && !d.filler && !d.commander && d.count > 0 && (worst < 0 || cutOrder(d, i) > cutOrder(cards[worst], worst))) worst = i;
         });
         if (worst < 0) { ok = false; break; }
         cards[worst].count--;
@@ -168,6 +171,9 @@ export async function landCountSweep(model, deltas, opts = {}) {
   const results = await sim.simulateMany({ ...model, cards: base }, tried.map((t) => t.counts), {
     turns: 7, play: 'both', ...opts.simOpts, games: opts.games ?? 3000, seed: opts.seed ?? 99, wantLands,
   });
+  const forCombo = opts.comboOpts ? await sim.simulateMany({ ...model, cards: base }, tried.map((t) => t.counts), {
+    ...opts.comboOpts, games: opts.games ?? 3000, seed: opts.seed ?? 99,
+  }) : null;
   return tried.map(({ delta, lands }, k) => {
     const r = results[k];
     return {
@@ -176,6 +182,7 @@ export async function landCountSweep(model, deltas, opts = {}) {
       fourthLandOnTurn4: r.turns[3] ? r.turns[3].hitLandDrop : 0,
       floodRate: r.floodRate,
       manaSpent: r.manaSpent,
+      ...(forCombo ? { combo: forCombo[k].combo } : {}),
     };
   });
 }

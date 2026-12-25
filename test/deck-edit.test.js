@@ -190,8 +190,8 @@ test('deck store saves, lists, replaces and removes decks', () => {
   assert.deepEqual(store.list(), []);
   assert.equal(store.get('Izzet'), null);
 
-  const saved = store.save({ name: '  Izzet Cantrips ', text: izzetText, format: 'standard', locks: ['Island'], savedAt: 100 });
-  assert.deepEqual(saved, { name: 'Izzet Cantrips', text: izzetText, format: 'standard', locks: ['Island'], savedAt: 100 });
+  const saved = store.save({ name: '  Izzet Cantrips ', text: izzetText, format: 'standard', locks: ['Island'], combo: 'Opt + Shock', savedAt: 100 });
+  assert.deepEqual(saved, { name: 'Izzet Cantrips', text: izzetText, format: 'standard', locks: ['Island'], combo: 'Opt + Shock', savedAt: 100 });
   store.save({ name: 'Niv', text: 'Commander\n1 Niv-Mizzet, Parun\n', format: 'commander', savedAt: 300 });
   store.save({ name: 'Mono Red', text: '20 Mountain\n', format: 'standard', savedAt: 200 });
 
@@ -247,7 +247,7 @@ test('deck store treats corrupt data as empty', () => {
   const mixed = JSON.stringify([null, { text: 'no name' }, { name: '' }, { name: 'Ok', text: '1 Opt\n', savedAt: 'soon' }]);
   const store = createDeckStore(memoryStorage({ [KEY]: mixed }));
   assert.deepEqual(store.list(), [{ name: 'Ok', format: null, savedAt: 0 }]);
-  assert.deepEqual(store.get('ok'), { name: 'Ok', text: '1 Opt\n', format: null, locks: [], savedAt: 0 });
+  assert.deepEqual(store.get('ok'), { name: 'Ok', text: '1 Opt\n', format: null, locks: [], combo: '', savedAt: 0 });
 });
 
 test('deck store survives missing or refusing storage', () => {
