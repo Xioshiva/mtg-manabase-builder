@@ -1,6 +1,7 @@
-import { parseDecklist, cardKey, formatDecklist, changeCount, replaceLands, keepPool, looksLimited } from './lib/decklist.js';
+import { parseDecklist, cardKey, formatDecklist, changeCount, replaceLands, keepPool } from './lib/decklist.js';
 import { FORMATS } from './lib/formats.js';
 import { normalizeCard, isBasicName } from './lib/cards.js';
+import { detectFormat, describeDetected } from './lib/detect.js';
 import { recognizeDeckLink, linkProblem, goldfishExport } from './lib/importers.js';
 import { buildModel, runAnalysis, commandersOf, namesToLookUp } from './lib/analysis.js';
 import { createDeckStore } from './lib/deckstore.js';
@@ -251,6 +252,11 @@ let pool = null;
 let runId = 0; // a newer run makes an older one's results stale
 async function run() {
   flushTyping();
+  if (detecting) { // the format of a deck that just came in is still being worked out
+    $('run').disabled = true;
+    await refresh();
+    $('run').disabled = false;
+  }
   const text = $('deck').value;
   const id = ++runId;
   saveWorkingDeck();
@@ -353,13 +359,14 @@ async function importLink() {
     const res = await fetch(`/api/deck?url=${encodeURIComponent(link)}`).catch(() => { throw new Error(ONLINE ? 'the site isn\'t answering; check your internet connection' : 'the app isn\'t answering; is its black window still open?'); });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.error || `server returned ${res.status}`);
-    if (body.format && FORMATS[body.format]) setFormat(body.format);
-    else if (looksLimited(parseDecklist(body.text))) setFormat('limited');
+    const stated = FORMATS[body.format];
+    if (stated) setFormat(stated.id);
     state.locks.clear();
     startNewDeck(body.name || '');
+    detecting = !stated;
     setDeckText(body.text);
     showView('cards');
-    importStatus(`Imported ${body.name || 'deck'} from ${known.site}.`);
+    importStatus(`Imported ${body.name || 'deck'} from ${known.site}.${stated ? ` It's a ${stated.name} deck.` : ''}`);
   } catch (err) {
     // Pasting always works, so open the box for it.
     const how = known.site === 'Moxfield' ? 'In Moxfield, use Export, then Copy for MTGA,' : 'On MTGTop8, open the deck and use its MTGO export,';
@@ -390,11 +397,13 @@ const state = {
 };
 const store = createDeckStore();
 let refreshId = 0;
+let detecting = false; // whether to work out the format once the new deck's cards are looked up
 let openedName = null; // the saved deck now in the editor, if any
 let typing = null; // pending update from the text box
 
 // A deck that didn't come from the saved list: forget the old results and saved name.
 function startNewDeck(name) {
+  detecting = false;
   importStatus('');
   clearResults();
   openedName = null;
@@ -486,6 +495,7 @@ async function refresh() {
   }
   if (id !== refreshId) return;
   state.cards = cards;
+  if (detecting) pickFormat();
   drawEditor();
 
   const format = FORMATS[$('format').value];
@@ -502,6 +512,16 @@ async function refresh() {
     entry.options = [];
     entry.key = '';
   }
+}
+
+// Sets the format of a deck that was just imported or pasted, and says so under the Import button.
+function pickFormat() {
+  detecting = false;
+  const found = detectFormat(state.deck, state.cards, $('format').value);
+  if (!found) return;
+  setFormat(found.format);
+  saveWorkingDeck();
+  importStatus(`${$('importStatus').textContent} ${describeDetected(found)}`.trim());
 }
 
 function setDeckText(text) {
@@ -555,18 +575,14 @@ $('deck').addEventListener('paste', (e) => {
   if (box.selectionStart > 0 || box.selectionEnd < box.value.length) return;
   state.locks.clear();
   startNewDeck('');
-  setTimeout(() => {
-    if (isPool() || !looksLimited(parseDecklist(box.value))) return;
-    setFormat('limited');
-    importStatus('This list has 40 cards, so the format is now Limited.');
-  });
+  detecting = true;
 });
 $('deck').addEventListener('input', () => {
   importStatus('');
   clearTimeout(typing);
   typing = setTimeout(() => { typing = null; setDeckText($('deck').value); }, 500);
 });
-$('format').addEventListener('change', () => { setFormat($('format').value); state.lands = { key: '', options: [] }; saveWorkingDeck(); refresh(); });
+$('format').addEventListener('change', () => { detecting = false; setFormat($('format').value); state.lands = { key: '', options: [] }; saveWorkingDeck(); refresh(); });
 
 $('results').addEventListener('click', (e) => {
   if (e.target.id !== 'applySuggested' || !lastResult?.suggested) return;
@@ -618,6 +634,7 @@ $('savedDecks').addEventListener('change', () => {
   const entry = store.get($('savedDecks').value);
   $('deleteDeck').disabled = !entry;
   if (!entry) return;
+  detecting = false;
   if (FORMATS[entry.format]) setFormat(entry.format);
   state.locks = new Set((entry.locks || []).map(cardKey));
   clearResults();
@@ -717,6 +734,7 @@ async function openShared() {
     if (shared.format) setFormat(shared.format);
     state.locks.clear();
     startNewDeck(shared.name);
+    detecting = !shared.format;
     setCombo(shared.combo);
     setDeckText(shared.text);
     showView('cards');
