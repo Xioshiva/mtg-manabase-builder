@@ -14,7 +14,7 @@ import { parseDecklist, cardKey, indexCards } from './public/lib/decklist.js';
 import { fetchCollection, searchLands, landPrices, fetchPrices } from './public/lib/scryfall.js';
 import { parseBudget, formatMoney, CURRENCIES } from './public/lib/budget.js';
 import { landOptions } from './public/lib/lands.js';
-import { buildModel, runAnalysis, deckColors, commandersOf } from './public/lib/analysis.js';
+import { buildModel, runAnalysis, deckColors, namesToLookUp } from './public/lib/analysis.js';
 import { getFormat } from './public/lib/formats.js';
 import { recognizeDeckLink, importDeckLink } from './public/lib/importers.js';
 import { createNodeSimulator, parseThreads } from './node-pool.js';
@@ -32,7 +32,7 @@ if (recognizeDeckLink(file)) {
 } else deckText = readFileSync(file, 'utf8');
 const format = getFormat(opt('--format', (imported && imported.format) || 'standard'));
 const parsed = parseDecklist(deckText);
-const names = [...parsed.main, ...commandersOf(parsed, format)].map((c) => c.name);
+const names = namesToLookUp(parsed, format);
 let cards, candidateCards = [];
 const cardFile = opt('--cards');
 if (cardFile) {
@@ -51,10 +51,11 @@ if (!CURRENCIES[currency]) { console.error('--currency is eur or usd'); process.
 let limit = null;
 try { limit = parseBudget(opt('--budget')); } catch (err) { console.error(err.message); process.exit(1); }
 if (args.includes('--budget') && limit === null) { console.error('--budget needs an amount, such as --budget 25'); process.exit(1); }
+if (limit !== null && format.fromPool) { console.error('--budget has no use in Limited: the lands come from your pool'); process.exit(1); }
 if (limit !== null && cardFile) { console.error('--budget needs prices from Scryfall, so it cannot be used with --cards'); process.exit(1); }
 if (limit !== null && !optimize) { console.error('--budget needs the search, so it cannot be used with --no-optimize'); process.exit(1); }
 let prices = {};
-if (optimize && !cardFile) {
+if (optimize && !cardFile && !format.fromPool) {
   const colors = deckColors(built.model.cards);
   if (colors.length > 1) {
     process.stderr.write('Looking up legal dual lands…\n');

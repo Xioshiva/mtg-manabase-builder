@@ -39,7 +39,22 @@ export const FORMATS = {
     legalityKey: 'commander',
     landFormula: (avg, cheap) => 31.42 + 3.13 * avg - 0.28 * cheap,
   },
+  // Limited (draft and sealed): the deck is built from the cards you opened or drafted, which
+  // are the main deck and the sideboard together. Any number of basics may be added, but the
+  // only nonbasic lands are the pool's (fromPool), so there is nothing to look up or to buy.
+  // The formula is the 60-card one scaled to 40 cards.
+  limited: {
+    id: 'limited', name: 'Limited', label: 'Limited (draft, sealed)', status: 'ready',
+    deckSize: 40, maxCopies: Infinity, handSize: 7, freeMulligan: false, multiplayer: false,
+    fromPool: true,
+    splashSources: 3, // suggestions don't take a splashed color below this many sources
+    legalityKey: null,
+    landFormula: (avg, cheap) => (40 / 60) * (19.59 + 1.9 * avg) - 0.28 * cheap,
+  },
 };
+
+// The most copies of a card a deck may play. d.poolCount is how many the Limited pool has.
+export const copyLimit = (d, format) => d.poolCount ?? format.maxCopies;
 
 export function getFormat(id) {
   const f = FORMATS[id];

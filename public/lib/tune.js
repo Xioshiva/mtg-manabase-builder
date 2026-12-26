@@ -2,13 +2,14 @@
 // it (count per card), and the same shuffled games for all of them, so a change of one land shows
 // up as the difference it makes and not as luck.
 import { buildModel, deckColors } from './analysis.js';
-import { ensureBasics, countSources, sourcesNeeded, recommendLandCount, deckStats } from './recommend.js';
+import { ensureBasics, countSources, sourcesNeeded, recommendLandCount, deckStats, sourceFloor, keepsFloor } from './recommend.js';
 import { fillerSpell, isOfferable, pairedGain, pickCandidates, pickOnBudget } from './optimize.js';
 import { createBudget, priceOf } from './budget.js';
 import { deckSlots, landsWanted, score } from './sim.js';
 import { parseCombos, resolveCombos } from './combo.js';
 import { isKeeper } from './cards.js';
-import { cardKey, changeCount } from './decklist.js';
+import { cardKey, changeCount, keepPool } from './decklist.js';
+import { copyLimit } from './formats.js';
 
 const sum = (xs) => xs.reduce((a, b) => a + b, 0);
 
@@ -131,11 +132,12 @@ export async function suggestSwaps(tuner, counts, opts, sim) {
     : pickOnBudget(cards, colors, pool, createBudget(cards, { limit, prices, owned }), lands, format.maxCopies).filter(allowed);
   const into = new Set(picks);
   cards.forEach((d, i) => { if (d.land && (d.basicColor ? colors.includes(d.basicColor) : counts[i] > 0)) into.add(i); });
-  const room = (i) => cards[i].land.isBasic || (counts[i] < format.maxCopies && isOfferable(cards[i].land, format));
+  const room = (i) => cards[i].land.isBasic || (counts[i] < copyLimit(cards[i], format) && isOfferable(cards[i].land, format));
 
   const cost = (c) => (prices ? landCost(tuner, c, prices, owned).total : 0);
   const now = cost(counts);
   const over = limit === null ? 0 : now - limit;
+  const floor = sourceFloor(format, sourcesNeeded(format, lands, cards).need);
   let swaps = [];
   cards.forEach((d, from) => {
     if (!d.land || !counts[from] || isKeeper(d.land) || locked.has(cardKey(d.name)) || locked.has(cardKey(d.frontName || d.name))) return;
@@ -144,6 +146,7 @@ export async function suggestSwaps(tuner, counts, opts, sim) {
       if (limit !== null && priceOf(cards[to], prices) === null) continue;
       const next = counts.slice();
       next[from]--; next[to]++;
+      if (!keepsFloor(cards, counts, next, floor)) continue;
       swaps.push({ from, to, next, cost: cost(next) - now });
     }
   });
@@ -181,12 +184,17 @@ function spellChanges(before, after) {
 // The number a swap is shown by: spells castable on curve, or the combo by the last turn.
 const headline = (r) => (r.combo ? r.combo.turns[r.combo.turns.length - 1].win : r.castOnCurve);
 
-// The decklist with the version's counts. Sideboard and commander stay as they are.
+// The decklist with the version's counts. Sideboard and commander stay as they are, except in
+// Limited, where the sideboard holds the rest of the pool.
 export function toDeck(tuner, counts, deck) {
   let out = deck;
   tuner.cards.forEach((d, i) => {
     const delta = i === tuner.filler ? 0 : counts[i] - tuner.start[i];
     if (delta) out = changeCount(out, 'main', d.name, delta);
   });
+  if (tuner.format.fromPool) {
+    const basics = new Set(tuner.cards.filter((d) => d.land?.isBasic).map((d) => cardKey(d.name)));
+    out = keepPool(deck, out, (name) => basics.has(cardKey(name)));
+  }
   return out;
 }

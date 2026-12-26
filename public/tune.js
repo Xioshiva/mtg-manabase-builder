@@ -2,11 +2,11 @@
 // versions. It works on the deck that is open on the Build page (both read the same browser
 // storage). The numbers come from lib/tune.js.
 import { parseDecklist, formatDecklist, cardKey } from './lib/decklist.js';
-import { FORMATS } from './lib/formats.js';
+import { FORMATS, copyLimit } from './lib/formats.js';
 import { landSummary, landColors, isBasicName } from './lib/cards.js';
 import { COLOR_ORDER, COLOR_BITS } from './lib/mana.js';
 import { fetchPrices } from './lib/scryfall.js';
-import { commandersOf } from './lib/analysis.js';
+import { namesToLookUp } from './lib/analysis.js';
 import { landOptions } from './lib/lands.js';
 import { priceOf, parseBudget, formatMoney } from './lib/budget.js';
 import { createDeckStore } from './lib/deckstore.js';
@@ -21,7 +21,7 @@ const STATE_KEY = 'manabase-tune-v1';
 const store = createDeckStore();
 const front = (name) => name.split(' // ')[0];
 
-for (const f of Object.values(FORMATS)) $('format').add(new Option(f.name, f.id));
+for (const f of Object.values(FORMATS)) $('format').add(new Option(f.label ?? f.name, f.id));
 
 const read = (key, fallback) => { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } };
 const write = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
@@ -51,7 +51,11 @@ const keyOf = (c, s) => JSON.stringify([s, c]);
 const compared = () => versions.find((v) => v.id === compareId) ?? versions[0];
 const same = (a, b) => a.every((n, i) => n === b[i]);
 
+// Limited decks come from a pool: nothing to buy and no lands to look up (see formats.js).
+const isPool = () => !!FORMATS[$('format').value].fromPool;
+
 function budgetLimit() {
+  if (isPool()) return { limit: null };
   try { return { limit: parseBudget($('budget').value) }; } catch (err) { return { limit: null, error: err.message }; }
 }
 
@@ -65,6 +69,7 @@ async function load() {
   deckText = read('manabase-deck', '');
   const format = FORMATS[read('manabase-format', 'standard')] ?? FORMATS.standard;
   $('format').value = format.id;
+  document.body.classList.toggle('pool', isPool());
   $('combo').value = read('manabase-combo', '');
   $('comboBox').open = !!$('combo').value;
   const m = readJson('manabase-budget') ?? {};
@@ -83,7 +88,7 @@ async function load() {
   // The versions of this deck from last time, if it is still the same list.
   let saved = readJson(STATE_KEY);
   if (saved?.text !== deckText || saved.format !== format.id || !Array.isArray(saved.versions)) saved = null;
-  const own = [...deck.main, ...commandersOf(deck, format)].map((e) => e.name);
+  const own = namesToLookUp(deck, format);
   const extras = [...new Set((saved ? [saved.names, ...saved.versions.map((v) => v.names)] : []).flatMap((n) => Object.keys(n)))];
   try {
     cards = (await getCards([...own, ...extras.filter((n) => !isBasicName(n))], (t) => { $('problems').textContent = t; })).map;
@@ -122,6 +127,7 @@ async function loadLands(format) {
   lands = null;
   ownPrices = {};
   $('landList').innerHTML = '';
+  if (format.fromPool) { lands = { lands: [], prices: {} }; return; }
   const currency = $('currency').value;
   const colors = deckColorsOf([...deck.main, ...deck.commander], cards);
   const stale = () => id !== loadId || currency !== $('currency').value;
@@ -214,7 +220,7 @@ $('addLand').addEventListener('submit', (e) => {
 
 const canAdd = (i) => {
   const d = tuner.cards[i];
-  return !!d.land?.isBasic || counts[i] < Math.max(tuner.format.maxCopies, tuner.start[i]);
+  return !!d.land?.isBasic || counts[i] < Math.max(copyLimit(d, tuner.format), tuner.start[i]);
 };
 
 // ---- Drawing the lands ----
@@ -223,7 +229,7 @@ function row(d, i, priceList) {
   const L = d.land;
   const before = fromNames(tuner, compared().names)[i];
   const diff = counts[i] - before;
-  const p = L && !L.isBasic && lands ? priceOf(d, priceList) : 0;
+  const p = L && !L.isBasic && lands && !isPool() ? priceOf(d, priceList) : 0;
   const mask = L ? landColors(L, { restricted: true }) : 0;
   const notes = L ? [L.catch && 'has a drawback the simulator ignores, so its odds look too good', L.utility && 'does more than make mana, which the odds leave out'].filter(Boolean) : [];
   return `<div class="cardrow${counts[i] ? '' : ' none'}" data-i="${i}">
@@ -244,7 +250,7 @@ function drawBench() {
   const rows = tuner.cards.map((d, i) => ({ d, i })).filter(({ i }) => i !== tuner.filler);
   const kept = versions.map((v) => fromNames(tuner, v.names));
   // Lands taken out stay in sight, so they can be put back; so do the deck's basics.
-  const shown = rows.filter(({ d, i }) => d.land && (counts[i] || kept.some((c) => c[i]) || undo.some((c) => c[i]) || tuner.colors.includes(d.basicColor)));
+  const shown = rows.filter(({ d, i }) => d.land && (counts[i] || d.poolCount || kept.some((c) => c[i]) || undo.some((c) => c[i]) || tuner.colors.includes(d.basicColor)));
   shown.sort((a, b) => !!b.d.land.isBasic - !!a.d.land.isBasic || a.i - b.i);
   $('lands').innerHTML = shown.map(({ d, i }) => row(d, i, priceList)).join('');
   $('spells').innerHTML = rows.filter(({ d }) => !d.land && d.spell && !d.commander).sort((a, b) => a.d.spell.cmc - b.d.spell.cmc || a.i - b.i).map(({ d, i }) => row(d, i, priceList)).join('');
@@ -393,10 +399,10 @@ function drawVersions() {
   const line = (name, c, extra, cls = '') => {
     const r = results.get(keyOf(c, s));
     const last = r?.combo?.combo.turns.at(-1);
-    return `<tr class="${cls}"><td>${name}</td><td class="n">${landTotal(tuner, c)}</td><td class="n">${lands ? money(landCost(tuner, c, priceList, owned()).total) : '…'}</td>
+    return `<tr class="${cls}"><td>${name}</td><td class="n">${landTotal(tuner, c)}</td>${isPool() ? '' : `<td class="n">${lands ? money(landCost(tuner, c, priceList, owned()).total) : '…'}</td>`}
       <td class="n">${r ? pct(r.curve.castOnCurve) : '…'}</td>${combo ? `<td class="n">${last ? pct(last.win) : r ? '–' : '…'}</td>` : ''}<td>${extra}</td></tr>`;
   };
-  $('versions').innerHTML = `<div class="table-wrap"><table><tr><th>Version</th><th class="n">Lands</th><th class="n">Cost</th><th class="n">On curve</th>${combo ? `<th class="n">Combo by T${s.turns}</th>` : ''}<th></th></tr>
+  $('versions').innerHTML = `<div class="table-wrap"><table><tr><th>Version</th><th class="n">Lands</th>${isPool() ? '' : '<th class="n">Cost</th>'}<th class="n">On curve</th>${combo ? `<th class="n">Combo by T${s.turns}</th>` : ''}<th></th></tr>
     ${line('On the bench now', counts, '', 'now')}
     ${versions.map((v) => {
       const c = fromNames(tuner, v.names);

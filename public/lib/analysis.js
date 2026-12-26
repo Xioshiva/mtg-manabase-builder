@@ -3,11 +3,12 @@ import { normalizeCard, basicLandDef, isBasicName, BASIC_BY_COLOR, describeEffec
 import { COLOR_ORDER, COLOR_BITS, colorsToMask } from './mana.js';
 import { colorDemand } from './sim.js';
 import { inlineSimulator } from './pool.js';
-import { deckStats, recommendLandCount, sourcesNeeded, countSources, splitBasics, ensureBasics } from './recommend.js';
+import { deckStats, recommendLandCount, sourcesNeeded, countSources, splitBasics, ensureBasics, sourceFloor } from './recommend.js';
 import { optimizeLands, landCountSweep, pickCandidates, pickOnBudget, isOfferable, pairedGain } from './optimize.js';
 import { createBudget, fillWithin, cutToFit, priceOf, formatMoney } from './budget.js';
 import { cardKey } from './decklist.js';
 import { parseCombos, resolveCombos } from './combo.js';
+import { copyLimit } from './formats.js';
 import { playDrawReport } from './playdraw.js';
 
 // The deck's commanders: its Commander section or, in a commander format, a sideboard of one
@@ -15,6 +16,42 @@ import { playDrawReport } from './playdraw.js';
 export function commandersOf(parsed, format) {
   if (parsed.commander?.length || !format.commander) return parsed.commander || [];
   return parsed.sideboard?.length && parsed.sideboard.length <= 2 ? parsed.sideboard : [];
+}
+
+// The names to look up for an analysis: the main deck and commander, and in Limited the
+// sideboard too, for the lands in it.
+export function namesToLookUp(parsed, format) {
+  return [...parsed.main, ...commandersOf(parsed, format), ...(format.fromPool ? parsed.sideboard : [])].map((c) => c.name);
+}
+
+// In Limited, notes how many copies of each card the pool has and adds the sideboard's nonbasic
+// lands with a count of 0, so the search can play them.
+function addPool(cards, parsed, cardData) {
+  for (const d of cards) if (!d.land?.isBasic) d.poolCount = d.count;
+  for (const { name, count } of parsed.sideboard || []) {
+    const own = cards.find((d) => matchesName(d, name));
+    if (own) { if (!own.land?.isBasic) own.poolCount += count; continue; }
+    const sc = cardData.get(cardKey(name));
+    const def = sc && !isBasicName(sc.name) ? normalizeCard(sc, 0) : null;
+    if (def?.land && !def.land.isBasic) { def.poolCount = count; cards.push(def); }
+  }
+}
+
+// Cryptic Spires makes two colors you circle before the game. They are read as the two the deck's
+// other lands leave shortest.
+function circleColors(cards, format) {
+  const spires = cards.filter((d) => d.land?.circled);
+  if (!spires.length) return;
+  const colors = deckColors(cards);
+  const { need } = sourcesNeeded(format, cards.reduce((n, d) => n + (d.land ? d.count : 0), 0), cards);
+  const have = countSources(cards);
+  const two = colors.sort((a, b) => (need[b] - have[b]) - (need[a] - have[a])).slice(0, 2);
+  const names = COLOR_ORDER.filter((c) => two.includes(c));
+  const notes = names.length ? [`Counted with ${names.map((c) => `{${c}}`).join(' and ')} circled`] : [];
+  for (const d of spires) {
+    d.land = { ...d.land, mask: colorsToMask(names), notes };
+    d.notes = notes;
+  }
 }
 
 // parsed: output of parseDecklist; cardData: Map(cardKey(name) -> Scryfall card)
@@ -63,6 +100,8 @@ export function buildModel(parsed, cardData, format) {
       }
     }
   }
+  if (format.fromPool) addPool(cards, parsed, cardData);
+  circleColors(cards, format);
   return { model: { cards, format }, unknown, illegal, warnings };
 }
 
@@ -137,10 +176,10 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
     effect: [describeEffect(d.spell.effect), describeTutor(d.spell.find), ...(d.fromHand || []).map((a) => a.find && `from hand: ${describeTutor(a.find)}`)].filter(Boolean).join('; '),
   }));
   const notes = [];
-  for (const d of cards) for (const n of d.notes) notes.push(`${d.name}: ${n}`);
+  for (const d of cards) if (d.count) for (const n of d.notes) notes.push(`${d.name}: ${n}`);
 
   const known = new Set(cards.map((d) => d.name));
-  for (const sc of candidateCards) {
+  for (const sc of format.fromPool ? [] : candidateCards) {
     if (known.has(sc.name)) continue;
     const def = normalizeCard(sc, 0);
     if (def.land && isOfferable(def.land, format)) { cards.push(def); known.add(def.name); }
@@ -148,7 +187,7 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
   ensureBasics(cards, colors);
 
   // A land the search wouldn't offer stays at the number of copies the deck plays.
-  for (const d of cards) if (d.land) d.maxCount = d.land.isBasic ? Infinity : isOfferable(d.land, format) ? format.maxCopies : Math.min(d.count, format.maxCopies);
+  for (const d of cards) if (d.land) d.maxCount = d.land.isBasic ? Infinity : isOfferable(d.land, format) ? copyLimit(d, format) : Math.min(d.count, copyLimit(d, format));
 
   const currentLands = cards.reduce((a, d) => a + (d.land ? d.count : 0), 0);
   let landCount = landOverride || (mode === 'build' || currentLands === 0 ? rec.count : currentLands);
@@ -297,7 +336,7 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
     onProgress({ stage: 'Searching for a better manabase' });
     const base = { cards: userCards, format };
     const search = (list) => optimizeLands({ cards: list, format }, {
-      deckColors: colors, maxCopies: format.maxCopies, sim, simOpts, budget,
+      deckColors: colors, maxCopies: format.maxCopies, sim, simOpts, budget, floor: sourceFloor(format, need.need),
       onProgress: (p) => onProgress({ stage: 'Searching for a better manabase', ...p }),
     });
     // The search climbs from where it starts and can stop short of the best lands, so with

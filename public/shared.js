@@ -29,6 +29,53 @@ export const SAMPLE = `Deck
 4 Thundering Falls
 2 Riverpyre Verge`;
 
+// A sealed pool from an MTGO qualifier (Dominaria United): the deck, then the rest of the pool.
+export const LIMITED_SAMPLE = `Deck
+1 Balmor, Battlemage Captain
+1 Defiler of Dreams
+1 Djinn of the Fountain
+1 Elfhame Wurm
+1 Elvish Hydromancer
+1 Ghitu Amplifier
+1 Hexbane Tortoise
+1 Micromancer
+1 Nishoba Brawler
+1 Radha, Coalition Warlord
+1 Rulik Mons, Warren Chief
+1 Soaring Drake
+1 Tolarian Terror
+1 Yavimaya Iconoclast
+1 Jaya's Firenado
+1 Colossal Growth
+1 Fires of Victory
+1 Gaea's Might
+1 Impulse
+2 Joint Exploration
+1 Tail Swipe
+1 Timely Interference
+1 Crystal Grotto
+4 Forest
+5 Island
+1 Karplusan Forest
+1 Molten Tributary
+3 Mountain
+1 Tangled Islet
+1 Yavimaya Coast
+
+Sideboard
+2 Hexbane Tortoise
+3 Forest
+1 Argivian Cavalier
+1 Broken Wings
+1 Citizen's Arrest
+1 Hammerhand
+1 Jodah's Codex
+2 Scout the Wilderness
+1 Sheoldred's Restoration
+1 Smash to Dust
+1 Snarespinner
+2 Tidepool Turtle`;
+
 function loadCache() {
   try { return JSON.parse(localStorage.getItem(CACHE_KEY) || '{}'); } catch { return {}; }
 }

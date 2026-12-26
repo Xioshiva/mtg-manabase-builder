@@ -3,6 +3,7 @@
 import { fillerSpell, pairedGain, pairedMana } from './optimize.js';
 import { landsWanted } from './sim.js';
 import { isKeeper } from './cards.js';
+import { sourcesNeeded, sourceFloor, keepsFloor } from './recommend.js';
 
 export const SIDES = ['play', 'draw'];
 // One land less always makes spells a little harder to cast on curve. Up to this much is a fair
@@ -46,15 +47,18 @@ export function judgeCut(before, after) {
 // and on the draw. Resolves to { play, draw }, each { answer, why, cut, others, before, after } with
 // indexes into model.cards (cut: the best land to take out, others: the ones about as good), or
 // null when every land has to stay. Surveil lands and lands that do more than make mana always
-// stay, as do those stays(i) names.
+// stay, as do those stays(i) names and, in Limited, the last sources of a splash.
 // The model needs a filler card: `filler` is its index.
 export async function findCut(model, counts, { filler, stays = () => false, games = 10000, quickGames = 2000, confirm = 5, wantLands, comboOpts = null, onProgress = () => {} }, sim) {
+  const without = (i) => { const c = counts.slice(); c[i]--; c[filler]++; return c; };
+  // In Limited the last sources of a splash stay too.
+  const played = model.cards.map((d, i) => ({ ...d, count: counts[i] }));
+  const floor = sourceFloor(model.format, sourcesNeeded(model.format, played.reduce((n, d) => n + (d.land ? d.count : 0), 0), played).need);
   const lands = model.cards.map((_, i) => i).filter((i) => {
     const L = model.cards[i].land;
-    return L && counts[i] > 0 && !isKeeper(L) && !stays(i);
+    return L && counts[i] > 0 && !isKeeper(L) && !stays(i) && keepsFloor(model.cards, counts, without(i), floor);
   });
   if (!lands.length) return { play: null, draw: null };
-  const without = (i) => { const c = counts.slice(); c[i]--; c[filler]++; return c; };
   const out = {};
   for (const play of SIDES) {
     const where = play === 'play' ? 'on the play' : 'on the draw';

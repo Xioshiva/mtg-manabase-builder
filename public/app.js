@@ -1,15 +1,15 @@
-import { parseDecklist, cardKey, formatDecklist, changeCount, replaceLands } from './lib/decklist.js';
+import { parseDecklist, cardKey, formatDecklist, changeCount, replaceLands, keepPool, looksLimited } from './lib/decklist.js';
 import { FORMATS } from './lib/formats.js';
 import { normalizeCard, isBasicName } from './lib/cards.js';
 import { recognizeDeckLink, linkProblem } from './lib/importers.js';
-import { buildModel, runAnalysis, commandersOf } from './lib/analysis.js';
+import { buildModel, runAnalysis, commandersOf, namesToLookUp } from './lib/analysis.js';
 import { createDeckStore } from './lib/deckstore.js';
 import { parseCombos, resolveCombos } from './lib/combo.js';
 import { parseBudget, formatMoney } from './lib/budget.js';
 import { landOptions, landsForColor } from './lib/lands.js';
 import { drawComboBox, MODE_TEXT } from './combo-box.js';
 import { renderEditor, bindEditor, isLandCard } from './editor.js';
-import { SAMPLE, getCards, cachedCards, notOnScryfall, deckColorsOf, legalLands, pricedLands, pct, esc, pips, THREADS, startPool, drawStrip, onPictures } from './shared.js';
+import { SAMPLE, LIMITED_SAMPLE, getCards, cachedCards, notOnScryfall, deckColorsOf, legalLands, pricedLands, pct, esc, pips, THREADS, startPool, drawStrip, onPictures } from './shared.js';
 import { playDrawTable, cutCards } from './play-draw.js';
 
 const $ = (id) => document.getElementById(id);
@@ -17,7 +17,7 @@ const $ = (id) => document.getElementById(id);
 for (const f of Object.values(FORMATS)) {
   const o = document.createElement('option');
   o.value = f.id;
-  o.textContent = f.status === 'ready' ? f.name : `${f.name} (preview)`;
+  o.textContent = f.status === 'ready' ? f.label ?? f.name : `${f.name} (preview)`;
   $('format').append(o);
 }
 
@@ -191,7 +191,7 @@ function render(r) {
       const mark = (n) => `<span class="${n >= need ? 'ok' : n >= need - 2 ? 'meh' : 'bad'}">${n}</span>`;
       return `<tr><td>${pips(c)}</td><td class="n">${need}</td>${cur ? `<td class="n">${mark(cur.sources[c])}</td>` : ''}${sug ? `<td class="n">${mark(sug.sources[c])}</td>` : ''}<td class="muted">${esc(r.sourcesNeeded.why[c] || '').replace(/\{([WUBRGC])\}/g, (_, m) => pips(m))}</td></tr>`;
     }).join('')}</table></div>
-    <p class="muted">Sources needed is a quick probability estimate; the simulated numbers are the real test.</p>
+    <p class="muted">Sources needed is a quick probability estimate; the simulated numbers are the real test.${FORMATS.limited.name === r.format ? ' A splash of a card or two plays with fewer: about three sources is the usual minimum, and the search never takes one below that.' : ''}</p>
     ${shortHints(r)}
   </section>`);
 
@@ -258,7 +258,7 @@ async function run() {
   const format = FORMATS[$('format').value];
   let limit = null;
   try {
-    if ($('optimize').checked) limit = parseBudget($('budget').value);
+    if ($('optimize').checked && !format.fromPool) limit = parseBudget($('budget').value);
   } catch (err) {
     setStatus(err.message);
     $('budget').focus();
@@ -268,8 +268,7 @@ async function run() {
   $('run').disabled = true;
   try {
     const commanders = commandersOf(parsed, format);
-    const names = [...parsed.main, ...commanders].map((c) => c.name);
-    const { map } = await getCards(names, lookupStatus);
+    const { map } = await getCards(namesToLookUp(parsed, format), lookupStatus);
     let candidateCards = [], prices = null;
     if (limit !== null) {
       setStatus('Looking up land prices…');
@@ -277,7 +276,7 @@ async function run() {
       const priced = await pricedLands(format, deckColorsOf([...parsed.main, ...commanders], map), own, currency);
       candidateCards = priced.lands;
       prices = priced.prices;
-    } else if ($('optimize').checked) {
+    } else if ($('optimize').checked && !format.fromPool) {
       const colors = deckColorsOf([...parsed.main, ...commanders], map);
       if (colors.length > 1) {
         setStatus('Looking up dual lands legal in ' + format.name + '…');
@@ -335,7 +334,8 @@ async function importLink() {
     const res = await fetch(`/api/deck?url=${encodeURIComponent(link)}`).catch(() => { throw new Error(ONLINE ? 'the site isn\'t answering; check your internet connection' : 'the app isn\'t answering; is its black window still open?'); });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.error || `server returned ${res.status}`);
-    if (body.format && FORMATS[body.format]) $('format').value = body.format;
+    if (body.format && FORMATS[body.format]) setFormat(body.format);
+    else if (looksLimited(parseDecklist(body.text))) setFormat('limited');
     state.locks.clear();
     startNewDeck(body.name || '');
     setDeckText(body.text);
@@ -359,7 +359,7 @@ $('run').addEventListener('click', run);
 $('sample').addEventListener('click', () => {
   state.locks.clear();
   startNewDeck('');
-  setDeckText(SAMPLE);
+  setDeckText(isPool() ? LIMITED_SAMPLE : SAMPLE);
   showView('cards');
 });
 
@@ -405,6 +405,15 @@ function saveWorkingDeck() {
   } catch {}
 }
 
+// Limited decks come from a pool, so the prices go and the sideboard counts (see formats.js).
+const isPool = () => !!FORMATS[$('format').value].fromPool;
+function setFormat(id) {
+  $('format').value = id;
+  document.body.classList.toggle('pool', isPool());
+}
+// Puts back what a change of the main deck took from the pool, or added to it.
+const inPool = (before, after) => (isPool() ? keepPool(before, after, isBasicName) : after);
+
 // The budget is part of the search, so it is off without it.
 function budgetState() {
   for (const id of ['budget', 'currency', 'owned']) $(id).disabled = !$('optimize').checked;
@@ -434,7 +443,7 @@ function drawEditor() {
   $('intro').hidden = state.deck.main.length > 0;
   drawStrip(state.deck.main.map((e) => ({ ...e, card: state.cards.get(cardKey(e.name)) })).filter((e) => isBasicName(e.name) || isLandCard(e.card)));
   renderEditor($('editor'), {
-    deck: state.deck, cards: state.cards, locks: state.locks, notFound: notOnScryfall,
+    deck: state.deck, cards: state.cards, locks: state.locks, notFound: notOnScryfall, pool: isPool(),
   });
 }
 
@@ -465,7 +474,7 @@ async function refresh() {
   const colors = deckColorsOf([...d.main, ...d.commander], state.cards);
   const key = `${format.id}-${colors.join('')}`;
   if (key === state.lands.key) return;
-  if (colors.length < 2) { state.lands = { key, options: [] }; return; }
+  if (colors.length < 2 || format.fromPool) { state.lands = { key, options: [] }; return; }
   const entry = { key, options: null };
   state.lands = entry;
   try {
@@ -503,7 +512,12 @@ function showView(which) {
 bindEditor($('editor'), {
   change(section, name, delta) {
     flushTyping();
-    setDeck(changeCount(state.deck, section, name, delta));
+    const next = changeCount(state.deck, section, name, delta);
+    setDeck(section === 'main' ? inPool(state.deck, next) : next);
+  },
+  play(name) {
+    flushTyping();
+    setDeck(inPool(state.deck, changeCount(state.deck, 'main', name, 1)));
   },
   lock(name) {
     flushTyping();
@@ -523,13 +537,18 @@ $('deck').addEventListener('paste', (e) => {
   if (box.selectionStart > 0 || box.selectionEnd < box.value.length) return;
   state.locks.clear();
   startNewDeck('');
+  setTimeout(() => {
+    if (isPool() || !looksLimited(parseDecklist(box.value))) return;
+    setFormat('limited');
+    importStatus('This list has 40 cards, so the format is now Limited.');
+  });
 });
 $('deck').addEventListener('input', () => {
   importStatus('');
   clearTimeout(typing);
   typing = setTimeout(() => { typing = null; setDeckText($('deck').value); }, 500);
 });
-$('format').addEventListener('change', () => { state.lands = { key: '', options: [] }; saveWorkingDeck(); refresh(); });
+$('format').addEventListener('change', () => { setFormat($('format').value); state.lands = { key: '', options: [] }; saveWorkingDeck(); refresh(); });
 
 $('results').addEventListener('click', (e) => {
   if (e.target.id !== 'applySuggested' || !lastResult?.suggested) return;
@@ -538,7 +557,7 @@ $('results').addEventListener('click', (e) => {
     && !confirm('Your deck or format changed after this analysis. Use its lands anyway?')) return;
   const rows = lastResult.suggested.lands.map((l) => ({ name: l.name.split(' // ')[0], count: l.count }));
   const isLand = (name) => isBasicName(name) || isLandCard(state.cards.get(cardKey(name)));
-  const deck = replaceLands(state.deck, isLand, rows);
+  const deck = inPool(state.deck, replaceLands(state.deck, isLand, rows));
   lastResult.analyzed = analyzedKey($('format').value, deck.main);
   setDeck(deck);
   showView('cards');
@@ -565,7 +584,7 @@ function addCard() {
   if (!name) return;
   flushTyping();
   $('addCard').value = '';
-  setDeck(changeCount(state.deck, 'main', name, 1));
+  setDeck(inPool(state.deck, changeCount(state.deck, 'main', name, 1)));
 }
 $('addCardBtn').addEventListener('click', addCard);
 $('addCard').addEventListener('keydown', (e) => { if (e.key === 'Enter') addCard(); });
@@ -581,7 +600,7 @@ $('savedDecks').addEventListener('change', () => {
   const entry = store.get($('savedDecks').value);
   $('deleteDeck').disabled = !entry;
   if (!entry) return;
-  if (FORMATS[entry.format]) $('format').value = entry.format;
+  if (FORMATS[entry.format]) setFormat(entry.format);
   state.locks = new Set((entry.locks || []).map(cardKey));
   clearResults();
   openedName = entry.name;
@@ -632,7 +651,7 @@ $('downloadDeck').addEventListener('click', () => {
 function restore() {
   try {
     const f = localStorage.getItem('manabase-format');
-    if (f && FORMATS[f]) $('format').value = f;
+    if (f && FORMATS[f]) setFormat(f);
     state.locks = new Set(JSON.parse(localStorage.getItem('manabase-locks') || '[]'));
     $('deck').value = localStorage.getItem('manabase-deck') || '';
     setCombo(localStorage.getItem('manabase-combo') || '');

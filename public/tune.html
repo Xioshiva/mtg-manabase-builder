@@ -31,11 +31,11 @@
         <label>Games
           <select id="games"><option value="10000">10,000</option><option value="50000">50,000 (precise)</option></select>
         </label>
-        <label>Land budget
+        <label data-not-pool>Land budget
           <span class="money"><input id="budget" type="text" inputmode="decimal" autocomplete="off" placeholder="No limit">
           <select id="currency" aria-label="Currency"><option value="eur">€</option><option value="usd">$</option></select></span>
         </label>
-        <label class="check"><input id="owned" type="checkbox"> I own the lands in my list</label>
+        <label class="check" data-not-pool><input id="owned" type="checkbox"> I own the lands in my list</label>
       </div>
       <details id="comboBox" class="combo">
         <summary>Combo <span class="hint">how often it's done by each turn</span></summary>
@@ -64,13 +64,14 @@
           <h2 id="landsTitle">Lands</h2>
           <div id="sources"></div>
           <div id="lands"></div>
-          <form id="addLand" class="row addcard">
+          <form id="addLand" class="row addcard" data-not-pool>
             <input id="addName" type="text" list="landList" placeholder="Add a land by name…" aria-label="Add a land by name" autocomplete="off">
             <datalist id="landList"></datalist>
             <button class="secondary">Add</button>
           </form>
           <p id="addHint" class="hint tip" role="status"></p>
-          <div id="cost"></div>
+          <p class="hint" data-pool>You can add any number of basics. The other lands are the ones in your pool, sideboard included.</p>
+          <div id="cost" data-not-pool></div>
           <details class="spells"><summary>Spells <span class="hint">change these too, to try more or fewer lands</span></summary><div id="spells"></div></details>
           <div class="actions">
             <button id="use">Use in my deck</button>

@@ -2,6 +2,8 @@
 
 Top-8 decklists from MTGTop8, fetched from the MTGO export of each deck: Standard in `decks/` ([format page](https://www.mtgtop8.com/format?f=ST), fetched 2026-10-14), Pioneer in `pioneer/` and Modern in `modern/` ([Pioneer](https://www.mtgtop8.com/format?f=PI), [Modern](https://www.mtgtop8.com/format?f=MO), fetched 2026-10-15). Duel Commander decks are in `duel/` ([format page](https://www.mtgtop8.com/format?f=EDH), fetched 2026-10-17); MTGTop8's export lists the commander as the only sideboard card. Multiplayer Commander decks are in `commander/`: five cEDH decks from MTGTop8 ([format page](https://www.mtgtop8.com/format?f=cEDH), fetched 2026-10-18) and four casual decks (see the table for their sources). Their files list the commander under a `Commander` line after the main deck. Card text in `cards.json` was copied from [mtg.wtf](https://mtg.wtf), [Archidekt](https://archidekt.com) or the magicthegathering.io API for 1232 of the 1353 cards, and from other card sites for the rest, most of them from [Forge](https://github.com/Card-Forge/forge)'s card files and grimoria.app (each card's `source` field names the site). Scryfall is blocked from the environment these fixtures were built in. The cards are stored in the same shape as Scryfall card objects, with `legalities` for the formats each card was fetched for, plus Duel Commander and Commander for every card. Duel Commander legality comes from the committee's [banned list](https://www.duelcommander.org/banlist/) (last updated July 27, 2026), and Commander legality from Wizards' [banned list](https://magic.wizards.com/en/banned-restricted-list) as set by the [February 9, 2026 announcement](https://magic.wizards.com/en/news/announcements/commander-banned-and-restricted-february-9-2026), checked on 2026-10-18. That list includes the Conspiracy cards, the ante cards and the cards banned for offensive content. A card is `banned` if it is on the list and `legal` otherwise. Cards banned only as a commander (Duel Commander) or only as a companion (Lutri, the Spellchaser, in Commander) are not marked. `color_identity` is the card site's when it covers every mana symbol in the card's text, and is worked out from the text (reminder text left out), color indicators and basic land types otherwise. Snow-covered basics and Wastes were added by hand. Deserted Beach is marked legal in Standard because two of the Standard decks, one from MTGO, play it; the card site listed it as not legal.
 
+Limited decks are in `limited/`: eight sealed decks from Magic Online qualifiers (2021-2022, the newest Limited events MTGTop8 lists), fetched 2026-12-26 from their MTGO exports, whose sideboard is the rest of the player's pool. The cards that `cards.json` didn't have yet are in `limited/cards.json`, copied from Scryfall, without legalities because Limited has none.
+
 ## Standard
 
 | File | Archetype | Event | Deck |
@@ -75,3 +77,16 @@ Top-8 decklists from MTGTop8, fetched from the MTGO export of each deck: Standar
 | commander/endless-punishment-precon.txt | Valgavoth, Harrower of Souls | precon | Endless Punishment, Duskmourn Commander (2024), from mtg.wtf | [link](https://mtg.wtf/deck/dsc/endless-punishment) |
 | commander/scions-spellcraft-precon.txt | Y'shtola, Night's Blessed | precon | Scions & Spellcraft, Final Fantasy Commander, from mtg.wtf; Archidekt's copy agrees | [link](https://mtg.wtf/deck/fic/scions-spellcraft-final-fantasy-xiv) |
 | commander/dance-of-the-elements-precon.txt | Ashling, the Limitless | precon | Dance of the Elements, Lorwyn Eclipsed Commander, from mtg.wtf; Archidekt's copy agrees | [link](https://mtg.wtf/deck/ecc/dance-of-the-elements) |
+
+## Limited
+
+| File | Colors | Event | Deck |
+|---|---|---|---|
+| limited/azorius-vow-460305.txt | Azorius | MTGO Sealed VOW Block Super Qualifier, 17/01/22 | [link](https://www.mtgtop8.com/event?e=34258&d=460305&f=LI) |
+| limited/boros-2x2-484150.txt | Boros | MTGO Sealed 2X2 Block MOCS, 21/08/22 | [link](https://www.mtgtop8.com/event?e=37983&d=484150&f=LI) |
+| limited/boros-dmu-489495.txt | Boros | MTGO Sealed DMU Block Super Qualifier, 10/10/22 | [link](https://www.mtgtop8.com/event?e=38792&d=489495&f=LI) |
+| limited/boros-neo-468031.txt | Boros | MTGO Sealed NEO Block Super Qualifier, 01/04/22 | [link](https://www.mtgtop8.com/event?e=35504&d=468031&f=LI) |
+| limited/grixis-mh2-447800.txt | Grixis | MTGO Sealed MH2 Block MOCS, 30/08/21 | [link](https://www.mtgtop8.com/event?e=32164&d=447800&f=LI) |
+| limited/jund-mid-452911.txt | Jund | MTGO Sealed MID Block Super Qualifier, 01/11/21 | [link](https://www.mtgtop8.com/event?e=33068&d=452911&f=LI) |
+| limited/selesnya-2x2-484151.txt | Selesnya | MTGO Sealed 2X2 Block MOCS, 21/08/22 | [link](https://www.mtgtop8.com/event?e=37983&d=484151&f=LI) |
+| limited/temur-dmu-489496.txt | Temur | MTGO Sealed DMU Block Super Qualifier, 10/10/22 | [link](https://www.mtgtop8.com/event?e=38792&d=489496&f=LI) |
