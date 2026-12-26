@@ -164,7 +164,7 @@ node scripts/explain-cards.js                  # each card's rules text next to 
 
 ## What the numbers mean
 
-- **Castable on curve**: how often your mana can pay for a spell you hold on its curve turn. The curve turn is the spell's mana value, plus any extra cost it asks for (such as "behold a Merfolk or pay {2}"). The headline number averages this over every spell, weighted by copies. Spells that get cheaper as the game goes on (Eddymurk Crab, for example) are shown but left out of the headline, because their curve turn depends on the game. Domain spells (Leyline Binding, Scion of Draco) do count: they are checked on turn 3, when three lands can have all five basic land types.
+- **Castable on curve**: how often your mana can pay for a spell you hold on its curve turn. The curve turn is the spell's mana value, plus any extra cost it asks for (such as "behold a Merfolk or pay {2}") and at least 1 for each X. A card with a cheaper cost paid in mana (warp, impending, evoke, prototype, suspend) is checked on the turn of that cost. The headline number averages this over every spell, weighted by copies. Spells that get cheaper as the game goes on (Eddymurk Crab, for example) are shown but left out of the headline, because their curve turn depends on the game. So are spells that are usually cast for free (Force of Will, Fierce Guardianship, Daze). Domain spells (Leyline Binding, Scion of Draco) do count: they are checked on turn 3, when three lands can have all five basic land types.
 - **Colors OK when you had the lands**: the same measure, but only for games where you had enough lands. A low number points to a color or tapped-land problem rather than a land count problem.
 - **Mana spent by turn 7**: the total mana the bot actually used. Missed land drops, tapped lands and flood all lower it.
 - **Flooded**: games where you drew at least four more lands than the deck needs by turn 7.
@@ -190,11 +190,12 @@ Each turn the bot follows these steps:
 1. Draw a card.
 2. If there's no land in hand, cast cheap draw spells first to look for one.
 3. Play the land that lets it cast the most this turn. When a tapped land costs nothing (it would cast the same biggest spell either way, as on turn 1), it plays one: a surveil or scry land first, then one that always enters tapped, ahead of shocklands and fetches that can make untapped mana on a later turn. It pays life for a shockland only when that matters. Between lands that cast as much this turn, it looks one turn ahead and prefers the one that leaves the most expensive spell castable next turn with another land from its hand or a fetch: with Territorial Kavu in hand, it fetches red or green first.
-4. Cast the most expensive spells it can afford, then spend leftover mana on draw spells. Mana creatures and mana rocks are cast early when they help; rocks can tap for mana right away and creatures from the next turn. Treasure tokens (from cards that make them on entering, each upkeep, or from Saga chapters) are spent only when nothing else can pay. Permanents that grant an extra land drop let the bot play another land.
+4. Cast the most expensive spells it can afford, then spend leftover mana on draw spells. Mana creatures and mana rocks are cast early when they help; rocks can tap for mana right away and creatures from the next turn. Treasure tokens (from cards that make them on entering, each upkeep, or from Saga chapters) are spent only when nothing else can pay. Permanents that grant an extra land drop let the bot play another land. Zero-cost mana (Moxen, Lotus Petal) comes down first. A card with warp, impending or evoke is cast for that cost when nothing that costs as much can be cast.
+5. Put spare mana at the end of the turn into finding lands (Myriad Landscape, Wayfarer's Bauble, Lander tokens) and then into Clues.
 
 Scry, surveil and "look at the top N" effects decide between a land and a spell on top. The bot keeps a land while it is short: fewer lands in play and in hand than the next two land drops need, up to the mana value of the deck's most expensive spell (3 to 6). Otherwise it keeps spells and sends lands away.
 
-The simulator understands these lands: basics (snow basics and Wastes too), fast lands, slow lands, check lands, shocklands, pay-life double-faced lands, surveil lands, scry lands (Temples), verges, pathways, thriving lands, painlands, lands that pick a basic land type (Multiversal Passage), lands that are untapped on your first three turns (Starting Town), lands whose colored mana can only cast creatures or only instants and sorceries (Cavern of Souls style), lands that enter untapped if you behold a card type (Theorist's Sanctum), and plain tapped lands. A land with an "enters tapped unless" condition it doesn't recognize is treated as always tapped and listed in the notes.
+The simulator understands these lands: basics (snow basics and Wastes too), fast lands, slow lands, check lands, shocklands, pay-life double-faced lands, surveil lands, scry lands (Temples), verges, pathways, thriving lands, painlands, lands that pick a basic land type (Multiversal Passage), lands that are untapped on your first three turns (Starting Town), lands whose mana can only cast some spells (Cavern of Souls for creatures, Eldrazi Temple for colorless Eldrazi, Mishra's Workshop for artifacts), reveal lands (Choked Estuary), lands that enter untapped if you behold a card type (Theorist's Sanctum), and plain tapped lands. A land with an "enters tapped unless" condition it doesn't recognize is treated as always tapped and listed in the notes.
 
 For Pioneer and Modern it also understands:
 
@@ -229,25 +230,31 @@ These mana pieces, common in Commander, are understood in every format:
 - **Fast mana**: Mana Vault and Grim Monolith don't untap, so their mana is counted once. Lotus Petal and other cards that tap and sacrifice themselves for mana are used once, like a Treasure. Rituals (Dark Ritual, Rite of Flame) add their mana until the end of the turn. Mox Diamond is cast only with a land card in hand to discard.
 - **Mana that depends on the board**: Gaea's Cradle and Circle of Dreams Druid count as one mana once you control a creature. Mox Amber makes mana once a legendary creature or planeswalker is out. Bloom Tender and Faeburrow Elder make one mana of each of their own colors. Fellwar Stone and Exotic Orchard are counted as making the commander's colors. Jegantha counts as one mana, because the rest of its mana can't pay generic costs.
 - **Lands**: City of Brass, Mana Confluence and Ancient Tomb cost life on every tap, and Tarnished Citadel only for colored mana. Battle lands (Prairie Stream) enter untapped with two basics. Signets count as one mana of either of their colors. Filter lands do the same once another land or rock can pay to filter: any mana for the Odyssey ones (Darkwater Catacombs), and mana of one of their colors for the Shadowmoor ones (Fetid Heath).
+- **Lands that depend on your other cards**: Reflecting Pool makes what your other lands make. Ugin's Labyrinth makes {C}{C} when you have a colorless card with mana value 7 or more to exile. Gemstone Caverns starts in play when you are on the draw, for the card you need least. New Capenna's family lands (Riveteers Overlook) fetch a basic.
+- **Mana that needs another card**: Springleaf Drum, Holdout Settlement and Gene Pollinator need a permanent to tap that isn't a mana source itself. Arbor Elf makes what its Forest makes. Deathrite Shaman uses up a fetchland from your graveyard each time. Chrome Mox exiles a card you can't cast soon. Everflowing Chalice is kicked once, for {2}. Chromatic Lantern gives your lands every color, and Cryptolith Rite your creatures.
+- **Cheaper spells**: Medallions, Goblin Electromancer, Foundry Inspector and the like take their {1} off the spells they name. "Of the chosen type" means any creature.
+- **More from a turn**: Explore's extra land drop, the lands Frantic Search and Peregrine Drake untap, and the card Phyrexian Arena or Howling Mine draws each turn.
+- **Sacrifice costs**: Village Rites and Deadly Dispute wait until there is something to sacrifice, a token first.
 - **Land auras** like Fertile Ground and Utopia Sprawl count as a mana source from the turn after they are cast.
 
 ## Known limits
 
-- Apart from the pieces above, mana creatures and rocks that need more than a tap to make mana (sacrificing another permanent, discarding, tapping other creatures) aren't used as mana. The notes flag them.
+- Apart from the pieces above, mana creatures and rocks that need more than a tap to make mana (sacrificing another permanent, discarding, paying mana) aren't used as mana. The notes flag them.
 - Card data from Scryfall must be reachable from your browser. Decks from MTGTop8 use the same names as Scryfall, including double-faced cards written as "Front/Back".
 - Draw effects are read from rules text. Check the "Draw and selection spells" table to see what was detected. Draws that depend on the opponent, on sacrificing something, or on which colors paid for the spell aren't counted; the notes list them.
 - The search only values mana. It can't tell how good a creature land or a utility land is, which is why it keeps them by default.
-- Outside combo mode, tutors find a land when you are short of them and otherwise the most expensive spell you can cast next turn. Tutors that cost X or a sacrifice are cast without finding anything.
+- Outside combo mode, tutors find a land when you are short of them and otherwise the most expensive spell you can cast next turn. Tutors that cost X are cast without finding anything.
 - Modal spells with a draw mode always use that mode.
-- Mana that depends on the board isn't counted: devotion (Nykthos), the Tron bonus (each Urza's land makes one {C}), Ugin's Labyrinth's exiled card, cascade, and life paid for Phyrexian mana.
+- Mana that depends on the board isn't counted: devotion (Nykthos), the Tron bonus (each Urza's land makes one {C}), cascade, and life paid for Phyrexian mana.
 - Amulet of Vigor's untap isn't modelled: lands that enter tapped stay tapped.
-- Mana from abilities that cost life or only cast some spells is counted once, even when the ability makes more than one mana.
-- Spells with no mana cost (suspend cards like Ancestral Vision, Living End) are never cast.
-- Alternative costs (evoke, impending, warp, dash, delve) aren't used: a spell is always cast for its mana cost.
+- Mana from abilities that cost life is counted once, even when the ability makes more than one mana.
+- Spells with no mana cost (Ancestral Vision, Living End) are never cast, except mana rocks with suspend (Lotus Bloom).
+- Other alternative costs (dash, bestow, madness, escape, foretell, delve, convoke) aren't used, and neither is the second half of a split card, Room or adventure.
+- Paying for a spell by exiling a card or sacrificing something (Force of Will, Solitude) isn't played out.
 - Effects that sacrifice any number of lands (Scapeshift) or return lands from the graveyard (Lumra) aren't modelled.
 - Commander tax isn't counted: in a goldfish game the commander is never removed, so it is cast once at its normal cost. Cards banned only as a commander aren't checked.
-- cEDH decks often keep hands the bot sends back: it wants three lands or cheap rocks, and those decks keep with fewer, so their mulligan rate is high. Mana from combo and engine pieces isn't modelled: Lion's Eye Diamond, Chrome Mox, the spirit guides and altars (the notes flag these), and Smothering Tithe, Deathrite Shaman and Carpet of Flowers.
-- Mana doublers (Crypt Ghast, Nissa, Who Shakes the World, Kinnan, Nyxbloom Ancient), cards that make other spells cheaper (the Medallions), mana abilities a card gives to other permanents (Abundant Growth, Chromatic Lantern), and mana that only pays for abilities (Shang-Chi) aren't counted. The notes list these too.
+- cEDH decks often keep hands the bot sends back: it wants three lands or cheap rocks, and those decks keep with fewer, so their mulligan rate is high. Mana from combo and engine pieces isn't modelled: Lion's Eye Diamond, the spirit guides and altars (the notes flag these), and Smothering Tithe and Carpet of Flowers.
+- Mana doublers (Crypt Ghast, Nissa, Who Shakes the World, Kinnan, Nyxbloom Ancient), mana abilities a card gives to one other permanent (Abundant Growth), and mana that only pays for abilities (Shang-Chi) aren't counted. The notes list these too.
 
 ## Layout
 

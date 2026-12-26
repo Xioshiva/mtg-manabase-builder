@@ -20,6 +20,9 @@ for (const f of Object.values(FORMATS)) {
   $('format').append(o);
 }
 
+// Why a spell isn't checked on the turn equal to its mana value.
+const checkedFor = (s) => (s.altCost ? ` for its ${s.altCost === 'other' ? 'cheaper' : s.altCost} cost` : s.hasX ? ' for X = 1' : ' for its extra cost');
+
 function setStatus(text) { $('status').textContent = text; }
 // Shows a card lookup, and clears it afterwards unless something else was written meanwhile.
 let lookupText = '';
@@ -202,7 +205,7 @@ function render(r) {
     ${main.sim.spells.sort((a, b) => a.cmc - b.cmc || a.name.localeCompare(b.name)).map((s) => {
       const c = spellsCur.get(s.name);
       const colorFail = s.enoughLands * (1 - s.onCurveGivenEnough);
-      const tags = [s.isDraw && 'draw', (s.domain ? 'cheaper with more basic land types' : s.costReduction && 'cost reduction not modelled, left out of the average'), s.curveTurn !== s.cmc && `checked on turn ${s.curveTurn}${s.domain ? '' : ' for its extra cost'}`].filter(Boolean);
+      const tags = [s.isDraw && 'draw', (s.domain ? 'cheaper with more basic land types' : s.costReduction && 'cost reduction not modelled, left out of the average'), s.free && 'usually cast for free, left out of the average', s.curveTurn !== s.cmc && `checked on turn ${s.curveTurn}${s.domain ? '' : checkedFor(s)}`].filter(Boolean);
       return `<tr><td>${esc(s.name)}${tags.length ? ` <span class="muted">(${tags.join('; ')})</span>` : ''}</td><td class="n">${s.cmc}</td><td class="n">${s.copies}</td>
         ${cur && sug ? `<td class="n ${cls(c ? c.onCurve : 0)}">${c ? pct(c.onCurve) : '–'}</td>` : ''}
         <td class="n ${cls(s.onCurve)}">${pct(s.onCurve)} ${pm(s.onCurveMoe, pts)}</td><td class="n">${pct(colorFail)}</td>

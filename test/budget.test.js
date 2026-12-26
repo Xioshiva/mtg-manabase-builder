@@ -120,7 +120,6 @@ test('lands with a catch the simulator does not play are not offered', () => {
   const caught = {
     'Gemstone Mine': 'This land enters with three mining counters on it.\n{T}, Remove a mining counter from this land: Add one mana of any color. If there are no mining counters on this land, sacrifice it.',
     'Rupture Spire': 'This land enters tapped.\nWhen this land enters, sacrifice it unless you pay {1}.\n{T}: Add one mana of any color.',
-    'Reflecting Pool': '{T}: Add one mana of any type that a land you control could produce.',
     'Glimmervoid': 'At the beginning of the end step, if you control no artifacts, sacrifice this land.\n{T}: Add one mana of any color.',
     'Land Cap': "This land doesn't untap during your untap step if it has a depletion counter on it.\n{T}: Add {W} or {U}. Put a depletion counter on this land.",
     'Flood Plain': 'This land enters tapped.\n{T}, Sacrifice this land: Search your library for a Plains or Island card, put it onto the battlefield, then shuffle.',

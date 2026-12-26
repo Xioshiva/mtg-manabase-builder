@@ -70,7 +70,8 @@ test('mana creatures and rocks', () => {
   const core = real('Firdoch Core').spell.mana;
   assert.equal(core.mask, ANY_COLOR);
   assert.equal(core.sick, false);
-  assert.equal(real('Gene Pollinator').spell.mana, null); // needs another permanent tapped
+  // Needs another permanent to tap.
+  assert.deepEqual(real('Gene Pollinator').spell.mana.cond, [{ mask: ANY_COLOR, types: 0, tapOne: ['permanent'] }]);
 });
 
 test('draw effects: no opponent draws, delayed discards, extra costs, cost reduction', () => {
@@ -130,10 +131,10 @@ test('Duel Commander lands: Mystic Sanctuary, Temple of the False God, City of T
   assert.ok(cities.turns[3].avgLands <= 1, `${cities.turns[3].avgLands}`);
 });
 
-test('Everflowing Chalice makes nothing without charge counters', () => {
+test('Everflowing Chalice is kicked once for a {2} rock', () => {
   const chalice = real('Everflowing Chalice');
-  assert.equal(chalice.spell.mana, null);
-  assert.ok(chalice.notes.some((n) => /does not use it as a mana source/.test(n)));
+  assert.equal(chalice.spell.mana.mask, C.C);
+  assert.deepEqual([chalice.spell.extraCost.generic, chalice.spell.curveTurn], [2, 2]);
 });
 
 test('Command Tower and Arcane Signet make only the commander\'s colors', () => {
