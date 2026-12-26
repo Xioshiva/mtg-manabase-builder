@@ -69,8 +69,23 @@ function kpis(cur, sug) {
 const landNames = (rows) => rows.map((x) => `${x.count} ${esc(x.name.split(' // ')[0])}`).join(', ');
 function landChangesText({ changes, rebuilt }, yours) {
   if (!yours) return '';
-  if (!changes.in.length) return '<p class="muted">The search found no swap that clearly helped.</p>';
-  return `<p class="muted"><b>Out:</b> ${landNames(changes.out) || 'nothing'}. <b>In:</b> ${landNames(changes.in)}.${rebuilt ? ' Building from scratch beat swapping lands one by one, so more of them change.' : ''}</p>`;
+  if (!changes.in.length && !changes.out.length) return '';
+  return `<p class="muted"><b>Out:</b> ${landNames(changes.out) || 'nothing'}. <b>In:</b> ${landNames(changes.in) || 'nothing'}.${rebuilt ? ' Building from scratch beat swapping lands one by one, so more of them change.' : ''}</p>`;
+}
+
+// The result in a sentence or two, before all the numbers.
+function verdictText(r, cur, sug) {
+  const main = sug || cur;
+  const same = cur && sug && !sug.changes.in.length && !sug.changes.out.length;
+  const keep = same ? '<b>Keep your lands.</b> The search found no swap that clearly helped. ' : '';
+  const than = (get) => (cur && sug && !same ? `, compared with <b>${pct(get(cur))}</b> for yours` : '');
+  if (r.combo?.optimized && main.combo) {
+    const win = (x) => x.combo.turns.at(-1).win;
+    return `<p class="lead">${keep}These lands complete your combo by turn ${main.combo.turns.length} in <b>${pct(win(main))}</b> of games${than(win)}.</p>`;
+  }
+  const onCurve = (x) => x.sim.castOnCurve;
+  return `<p class="lead">${keep}These lands let you cast a spell on time <b>${pct(onCurve(main))}</b> of the time${than(onCurve)}.</p>
+    <p class="muted">“On time”, or on curve, means on the turn equal to its mana value: a three-mana spell on turn 3.</p>`;
 }
 
 // `than`: the lands to compare with, to mark what changed.
@@ -170,23 +185,25 @@ function render(r) {
   if (problems.length) html.push(`<section class="panel notice"><h2>Check your list</h2><ul class="notes">${problems.map((p) => `<li>${p}</li>`).join('')}</ul></section>`);
 
   const count = (lands) => lands.reduce((a, l) => a + l.count, 0);
-  html.push(`<section class="panel verdict" id="r-lands" data-nav="Lands"><h2>${sug ? 'Suggested manabase' : 'Your manabase'}</h2>${kpis(cur, sug)}
+  html.push(`<section class="panel verdict" id="r-lands" data-nav="Lands"><h2>${sug ? 'Suggested manabase' : 'Your manabase'}</h2>${verdictText(r, cur, sug)}${kpis(cur, sug)}
     <div class="grid">
       ${sug ? `<div><h3>Suggested, ${count(sug.lands)} lands</h3>${landTable(sug.lands, r.budget?.currency, cur?.lands)}
         ${landChangesText(sug, cur)}
         ${sug.locked && sug.locked.length ? `<p class="muted">Kept as you locked them: ${sug.locked.map(esc).join(', ')}.</p>` : ''}
         ${sug.kept && sug.kept.length ? `<p class="muted">Kept as they are because they surveil, make two or more mana or do more than make mana, which the odds don't show: ${sug.kept.map(esc).join(', ')}.</p>` : ''}
         <button id="applySuggested">Use these lands in my list</button>
+        <p class="hint after">Or <a href="tune.html">try your own swaps</a> on the Tune page, starting from your list.</p>
         <details class="astext"><summary>Show as text to copy</summary><div class="landlist" id="landlist">${sug.lands.map((l) => `${l.count} ${esc(l.name.split(' // ')[0])}`).join('\n')}</div></details>
       </div>` : ''}
       ${cur ? `<div><h3>Yours, ${count(cur.lands)} lands</h3>${landTable(cur.lands, r.budget?.currency)}</div>` : ''}
     </div></section>`);
 
   const rec = r.recommendedLands;
+  const keptCount = sug && r.currentLands === r.landCount && rec.count !== r.landCount && !$('landCount').value && $('mode').value === 'analyze';
   html.push(`<section class="panel" id="r-sources" data-nav="Color sources"><h2>Land count and color sources</h2>
     <p>Your spells average <b>${r.stats.avgCmc.toFixed(2)}</b> mana value with <b>${r.stats.cheapDrawOrRamp}</b> cheap draw or ramp spells${r.stats.mdfc ? ` and <b>${r.stats.mdfc}</b> spell/land double-faced cards` : ''}.
-    Karsten's formula suggests <b>${rec.count} lands</b> (${rec.exact.toFixed(1)}${rec.mdfcCredit ? `, minus ${rec.mdfcCredit} for the double-faced cards` : ''}).
-    ${r.currentLands ? `You play <b>${r.currentLands}</b>.` : ''} The simulation used <b>${r.landCount}</b>.</p>
+    Frank Karsten's formula, a common starting point, suggests <b>${rec.count} lands</b> (${rec.exact.toFixed(1)}${rec.mdfcCredit ? `, minus ${rec.mdfcCredit} for the double-faced cards` : ''}).
+    ${r.currentLands ? `You play <b>${r.currentLands}</b>.` : ''} The simulation used <b>${r.landCount}</b>.${keptCount ? ` Suggestions keep the number of lands you play; to try ${rec.count}, type it under Land count and analyze again.` : ''}</p>
     <div class="table-wrap"><table><tr><th>Color</th><th class="n">Sources needed (90%)</th>${cur ? '<th class="n">Yours</th>' : ''}${sug ? '<th class="n">Suggested</th>' : ''}<th>Hardest card</th></tr>
     ${r.colors.map((c) => {
       const need = r.sourcesNeeded.need[c];
@@ -204,7 +221,7 @@ function render(r) {
   const main = sug || cur;
   html.push(`<section class="panel" id="r-spells" data-nav="Spells"><h2>Can you cast each spell on curve?</h2>
     <p class="muted">When you hold the card on the turn equal to its mana value, how often can your lands pay for it? “Lands but not colors” counts games where you had enough lands but the wrong colors or a tapped land.</p>
-    <div class="table-wrap"><table><tr><th>Spell</th><th class="n">MV</th><th class="n">Copies</th>${cur && sug ? '<th class="n">Yours</th>' : ''}<th class="n">${sug ? 'Suggested' : 'Castable'}</th><th class="n">Lands but not colors</th><th></th></tr>
+    <div class="table-wrap"><table><tr><th>Spell</th><th class="n">Mana value</th><th class="n">Copies</th>${cur && sug ? '<th class="n">Yours</th>' : ''}<th class="n">${sug ? 'Suggested' : 'Castable'}</th><th class="n">Lands but not colors</th><th></th></tr>
     ${main.sim.spells.sort((a, b) => a.cmc - b.cmc || a.name.localeCompare(b.name)).map((s) => {
       const c = spellsCur.get(s.name);
       const colorFail = s.enoughLands * (1 - s.onCurveGivenEnough);
@@ -237,7 +254,7 @@ function render(r) {
     ${cutCards(r.playDraw.cut, { lands: mine })}</section>`);
 
   html.push(`<section class="panel" id="r-draw" data-nav="Card draw"><h2>Draw spells and tutors</h2>
-    ${r.drawSpells.length ? `<div class="table-wrap"><table><tr><th>Card</th><th class="n">Copies</th><th class="n">MV</th><th>Read as</th></tr>
+    ${r.drawSpells.length ? `<div class="table-wrap"><table><tr><th>Card</th><th class="n">Copies</th><th class="n">Mana value</th><th>Read as</th></tr>
     ${r.drawSpells.map((d) => `<tr><td>${esc(d.name)}</td><td class="n">${d.count}</td><td class="n">${d.cmc}</td><td>${esc(d.effect)}</td></tr>`).join('')}</table></div>` : '<p class="muted">None found in this list.</p>'}
     ${r.notes.length ? `<h3>Notes</h3><ul class="notes">${[...new Set(r.notes)].map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
   </section>`);
@@ -261,7 +278,7 @@ async function run() {
   const id = ++runId;
   saveWorkingDeck();
   const parsed = parseDecklist(text);
-  if (!parsed.main.length) { setStatus('Paste a decklist first.'); return; }
+  if (!parsed.main.length) { setStatus('Paste a decklist first, or load the sample deck.'); askForPaste(); $('deck').scrollIntoView({ block: 'center' }); return; }
   const format = FORMATS[$('format').value];
   let limit = null;
   try {
@@ -387,6 +404,8 @@ $('sample').addEventListener('click', () => {
   showView('cards');
 });
 
+$('tryIt').addEventListener('click', () => $('sample').click());
+
 // ---- Deck editor: the text box and the card view show the same deck. ----
 
 const state = {
@@ -446,6 +465,11 @@ function budgetState() {
   for (const id of ['budget', 'currency', 'owned']) $(id).disabled = !$('optimize').checked;
 }
 $('optimize').addEventListener('change', budgetState);
+
+// What an empty land count means depends on what to do.
+function landCountHint() { $('landCount').placeholder = $('mode').value === 'build' ? 'Auto' : 'Same as now'; }
+$('mode').addEventListener('change', landCountHint);
+landCountHint(); // the browser may restore the choice on a reload
 
 // ---- The combo box ----
 function setCombo(text) {
@@ -596,7 +620,7 @@ $('results').addEventListener('click', (e) => {
   setDeck(deck);
   showView('cards');
   setStatus('Your list now has the suggested lands. Analyze again to check it.');
-  $('deckEditor').scrollIntoView({ behavior: 'smooth' });
+  $('editor').querySelector('[data-group="Lands"]')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 });
 
 // Adding a card by name, with Scryfall's autocomplete for suggestions.
