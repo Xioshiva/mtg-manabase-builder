@@ -72,7 +72,7 @@ The **Tune** page (http://localhost:5173/tune.html) works on the deck that is op
 - **Add a land by name** offers every land legal in the format for the deck's colors, one-color and utility lands included, with its price.
 - **Better, Worse or Too close to call** compares what you have now with your own list, or with any version you pick. Both play the same shuffled games. A difference under twice its error counts as too close to call.
 - **Combo** and **Land budget** are the same settings as on the Build page and move along with every change.
-- **Find swaps** tries every single swap of one land for another and lists the ones that clearly help, within your budget. When you are over the budget it lists the swaps that save real money for the least loss. It doesn't take out surveil lands, lands you locked on the Build page, or lands that do more than make mana. Analyze on the Build page searches deeper: it also tries pairs of swaps.
+- **Find swaps** tries every single swap of one land for another and lists the ones that clearly help, within your budget, with the spell each one helps and hurts the most. When you are over the budget it lists the swaps that save real money for the least loss. It doesn't take out surveil lands, lands you locked on the Build page, or lands that do more than make mana. Analyze on the Build page searches deeper: it also tries pairs of swaps.
 - **Keep this version** remembers the lands so you can compare or reopen them. Versions stay in this browser until you change the deck on the Build page or open another one.
 - **Use in my deck** writes the lands to the deck on the Build page.
 - To try more or fewer lands, open **Spells** and change those too. While the deck is short of cards, the empty slots are played as a blank two-mana spell, so the deck keeps its size.
@@ -158,7 +158,7 @@ node scripts/explain-cards.js                  # each card's rules text next to 
 
 ## What the numbers mean
 
-- **Castable on curve**: how often your mana can pay for a spell you hold on its curve turn. The curve turn is the spell's mana value, plus any extra cost it asks for (such as "behold a Merfolk or pay {2}"). The headline number averages this over every spell, weighted by copies. Spells that get cheaper as the game goes on (Eddymurk Crab, for example) are shown but left out of the headline, because their curve turn depends on the game.
+- **Castable on curve**: how often your mana can pay for a spell you hold on its curve turn. The curve turn is the spell's mana value, plus any extra cost it asks for (such as "behold a Merfolk or pay {2}"). The headline number averages this over every spell, weighted by copies. Spells that get cheaper as the game goes on (Eddymurk Crab, for example) are shown but left out of the headline, because their curve turn depends on the game. Domain spells (Leyline Binding, Scion of Draco) do count: they are checked on turn 3, when three lands can have all five basic land types.
 - **Colors OK when you had the lands**: the same measure, but only for games where you had enough lands. A low number points to a color or tapped-land problem rather than a land count problem.
 - **Mana spent by turn 7**: the total mana the bot actually used. Missed land drops, tapped lands and flood all lower it.
 - **Flooded**: games where you drew at least four more lands than the deck needs by turn 7.
@@ -183,7 +183,7 @@ Each turn the bot follows these steps:
 
 1. Draw a card.
 2. If there's no land in hand, cast cheap draw spells first to look for one.
-3. Play the land that lets it cast the most this turn. When a tapped land costs nothing (it would cast the same biggest spell either way, as on turn 1), it plays one: a surveil or scry land first, then one that always enters tapped, ahead of shocklands and fetches that can make untapped mana on a later turn. It pays life for a shockland only when that matters.
+3. Play the land that lets it cast the most this turn. When a tapped land costs nothing (it would cast the same biggest spell either way, as on turn 1), it plays one: a surveil or scry land first, then one that always enters tapped, ahead of shocklands and fetches that can make untapped mana on a later turn. It pays life for a shockland only when that matters. Between lands that cast as much this turn, it looks one turn ahead and prefers the one that leaves the most expensive spell castable next turn with another land from its hand or a fetch: with Territorial Kavu in hand, it fetches red or green first.
 4. Cast the most expensive spells it can afford, then spend leftover mana on draw spells. Mana creatures and mana rocks are cast early when they help; rocks can tap for mana right away and creatures from the next turn. Treasure tokens (from cards that make them on entering, each upkeep, or from Saga chapters) are spent only when nothing else can pay. Permanents that grant an extra land drop let the bot play another land.
 
 Scry, surveil and "look at the top N" effects decide between a land and a spell on top. The bot keeps a land while it is short: fewer lands in play and in hand than the next two land drops need, up to the mana value of the deck's most expensive spell (3 to 6). Otherwise it keeps spells and sends lands away.

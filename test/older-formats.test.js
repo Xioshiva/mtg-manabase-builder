@@ -177,6 +177,12 @@ test('domain spells get cheaper for each basic land type, and spells with no man
   assert.equal(binding.spell.costReduction, true);
   const scion = normalizeCard({ name: 'Scion of Draco', mana_cost: '{12}', cmc: 12, type_line: 'Artifact Creature — Dragon', oracle_text: 'Domain — This spell costs {2} less to cast for each basic land type among lands you control.\nFlying' });
   assert.equal(scion.spell.domain, 2);
+  // Both are checked on turn 3 and count in the average.
+  assert.equal(binding.spell.curveTurn, 3);
+  assert.equal(scion.spell.curveTurn, 3);
+  const alone = sim([land('Raffine', '', 'Land — Plains Island Swamp', 24), binding]);
+  assert.equal(alone.castOnCurve, alone.spells[0].onCurve);
+  assert.ok(alone.castOnCurve > 0);
   const triome = (name, types, n) => land(name, 'This land enters tapped.', `Land — ${types}`, n);
   const typed = sim([triome('Raffine', 'Plains Island Swamp', 12), triome('Ziatora', 'Swamp Mountain Forest', 12), binding, spell('Two', '{1}{W}', 2, 24)]);
   const untyped = sim([land('Plain', 'This land enters tapped.\n{T}: Add {W}.', 'Land', 24), binding, spell('Two', '{1}{W}', 2, 24)]);
@@ -195,6 +201,17 @@ test('casting a free spell does not end the turn', () => {
   const look = normalizeCard({ name: 'Free Look', mana_cost: '{0}', cmc: 0, type_line: 'Instant', oracle_text: 'Draw a card.' }, 24);
   const r = sim([basicLandDef('U', 12), look, spell('One', '{U}', 1, 24, { type: 'Instant' })], { games: 2000 });
   assert.ok(r.turns[3].hitLandDrop > 0.58, `${r.turns[3].hitLandDrop}`);
+});
+
+test('the first land is fetched for the two-drop in hand, not for the color the deck wants most', () => {
+  // Any two fetches can find red and green. Fetching blue-black first, which the rest of the
+  // deck wants, leaves only one land for {R}{G}.
+  const dual = (name, types) => land(name, '', `Land — ${types}`, 2);
+  const fetch = land('Fetch', '{T}, Pay 1 life, Sacrifice this land: Search your library for a Plains, Island, Swamp, Mountain, or Forest card, put it onto the battlefield, then shuffle.', 'Land', 20);
+  const r = sim([fetch, dual('Grave', 'Island Swamp'), dual('Foundry', 'Mountain Plains'), dual('Tomb', 'Swamp Forest'),
+    spell('Kavu', '{R}{G}', 2, 12), spell('Big', '{2}{U}{U}{B}{B}', 6, 22)]);
+  const kavu = r.spells.find((s) => s.name === 'Kavu');
+  assert.ok(kavu.onCurveGivenEnough > 0.93, `${kavu.onCurveGivenEnough}`);
 });
 
 const card = (name, cost, cmc, type, text, n = 4) => normalizeCard({ name, mana_cost: cost, cmc, type_line: type, oracle_text: text }, n);

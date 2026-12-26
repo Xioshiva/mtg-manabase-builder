@@ -67,6 +67,10 @@ export function simulate(model, opts = {}) {
   return finishSimulation(model, opts, [simulateChunks(model, opts, 0, chunkCount(opts.games ?? 4000))]);
 }
 
+// How much a land that keeps a spell castable next turn is worth, per mana value. A spell
+// castable this turn is worth 100 per mana value, a new color 20.
+const AHEAD = 20;
+
 // What both halves of a simulation (playing chunks, summarizing them) need to agree on.
 function setup(model, opts) {
   const turns = opts.turns ?? 7;
@@ -186,6 +190,7 @@ export function simulateChunks(model, opts, from, to) {
   // mana as itself and the rest as `extra`; `tapped` says the first is spent, bit j of
   // `usedExtra` that extra mana j is. Mana made by one tap can pay for several spells that turn.
   let lib, hand, command, bf, perms, turn, pendingDiscard, pendingDraw, expiring, expiringNext, grave;
+  let ahead = false; // looking at next turn: lands that entered tapped count as untapped
   let topSet = false; // a tutor put a card on top of the library: don't shuffle it away
   // Effects of what's in play: land types every land has (Urborg, Leyline of the
   // Guildpact) and whether lands enter untapped (Spelunking).
@@ -255,7 +260,7 @@ export function simulateChunks(model, opts, from, to) {
   function sourcesFor(kind, includeTapped) {
     const masks = [], refs = [], penalty = [], slots = [];
     const add = (x) => {
-      if (!ready(x) || x.etbTapped) return;
+      if (!ready(x) || (x.etbTapped && !ahead)) return;
       const m = srcMask(x, kind, false);
       if (m && (includeTapped || !x.tapped)) {
         masks.push(m); refs.push(x); slots.push(0);
@@ -505,10 +510,10 @@ export function simulateChunks(model, opts, from, to) {
   }
 
   // Biggest mana value in hand castable with `extra` (a would-be new land) in play.
-  function maxCastable(extra, skipPos) {
+  function maxCastable(extra, skipPos, nextTurn = false) {
     if (extra) bf.push(extra);
     let best = 0;
-    if (combo && canWin()) { if (extra) bf.pop(); return 50; }
+    if (combo && !nextTurn && canWin()) { if (extra) bf.pop(); return 50; }
     const cache = {};
     // The commander counts too: a land that lets it come down beats a tapped one.
     const pool = command.length ? hand.concat(command) : hand;
@@ -517,13 +522,60 @@ export function simulateChunks(model, opts, from, to) {
       const d = defs[pool[i]];
       if (!d.spell || d.spell.noCost || d.spell.cmc <= best || (combo && !helps[pool[i]])) continue;
       const kind = d.spell.kind;
-      const masks = cache[kind] || (cache[kind] = sourcesFor(kind, false).masks);
+      const masks = cache[kind] || (cache[kind] = sourcesFor(kind, nextTurn).masks);
       const cost = effectiveCost(d, skipPos);
       if (manaNeeded(cost) > masks.length) continue;
       if (payCost(masks, cost)) best = d.spell.cmc;
     }
     if (extra) bf.pop();
     return best;
+  }
+
+  // Biggest mana value in hand that next turn's mana could pay for in the right colors.
+  function nextTurnCap() {
+    let mana = 2; // this turn's land and the next one
+    for (const x of bf) mana += 1 + extraMana(x).length;
+    for (const x of perms) if (x.isSource) mana += 1 + extraMana(x).length;
+    let cap = 0;
+    for (const ci of command.length ? hand.concat(command) : hand) {
+      const sp = defs[ci].spell;
+      if (sp && !sp.noCost && sp.cmc > cap && !(combo && !helps[ci]) && (sp.domain || manaNeeded(sp.cost) <= mana)) cap = sp.cmc;
+    }
+    // A spell that costs less than its mana value (Leyline Binding) counts as the mana we have.
+    return Math.min(cap, mana);
+  }
+
+  // Biggest mana value in hand castable next turn if `probe` is played now and the best land
+  // left follows it: one from hand, or one that a fetch in hand can find. `foundK` is the
+  // library position `probe` would be fetched from (-1: it comes from hand). Stops looking
+  // once it reaches `cap`, the most that any land could do.
+  function castableNextTurn(probe, skipPos, foundK, cap) {
+    bf.push(probe);
+    turn++;
+    ahead = true;
+    const tried = new Set();
+    let best = maxCastable(null, skipPos, true);
+    const follow = (ci) => {
+      const L = defs[ci].land;
+      if (best >= cap || !L || L.fetch || tried.has(ci)) return;
+      tried.add(ci);
+      if (entersTapped(L)) return;
+      for (const c of L.choices || [0]) best = Math.max(best, maxCastable(makeLandSource(L, L.mask | c, false, L.isBasic), skipPos, true));
+    };
+    const fetches = [];
+    for (let i = 0; i < hand.length && best < cap; i++) {
+      if (i === skipPos) continue;
+      const L = defs[hand[i]].land;
+      if (L?.fetch && !L.fetch.tapped && !fetches.includes(L.fetch)) fetches.push(L.fetch);
+      follow(hand[i]);
+    }
+    const found = foundK >= 0 ? lib.splice(foundK, 1)[0] : -1; // it can't be found twice
+    for (const f of fetches) if (best < cap) for (const k of fetchTargets(f)) follow(lib[k]);
+    if (found >= 0) lib.splice(foundK, 0, found);
+    ahead = false;
+    turn--;
+    bf.pop();
+    return Math.min(best, cap);
   }
 
   const landColorsOf = (L) => { let m = 0; for (const c of L.cond) m |= c.mask; for (const r of L.restricted) if (r.kind === null) m |= r.mask; return m; };
@@ -613,8 +665,11 @@ export function simulateChunks(model, opts, from, to) {
       if (!x.tapped && !x.usedExtra && !x.etbTapped) untapped++;
     }
     const demandTotal = COLOR_ORDER.reduce((a, c) => a + demand[c], 0) || 1;
-    let best = null, bestScore = -Infinity;
+    let best = null;
+    const plays = [], seen = new Set();
     for (let pos = 0; pos < hand.length; pos++) {
+      if (seen.has(hand[pos])) continue; // another copy of the same land
+      seen.add(hand[pos]);
       const d = defs[hand[pos]];
       const options = [];
       if (d.land) options.push({ L: d.land, mdfc: false });
@@ -676,13 +731,27 @@ export function simulateChunks(model, opts, from, to) {
               score -= 30 * Math.min(enters.sacrifice, others) + (!enters.sacrificeUntapped && others < enters.sacrifice ? 200 : 0);
             }
             if (combo && isPiece[hand[pos]] && plan.held.has(hand[pos])) score += 150; // a land that is part of the combo
-            if (score > bestScore) { bestScore = score; best = { pos, L, mdfc, mask: m, tapped, k, shock }; }
+            plays.push({ score, castNow, probe, granted: grant, pos, L, mdfc, mask: m, tapped, k, shock });
           }
           grant = before;
         }
       }
     }
-    if (!best) return false;
+    if (!plays.length) return false;
+    // Among the lands that cast as much this turn, prefer one that leaves a spell castable
+    // next turn: with Territorial Kavu ({R}{G}) in hand, fetch red or green first, not Watery
+    // Grave.
+    const now = Math.max(...plays.map((p) => p.score));
+    const cap = nextTurnCap();
+    for (const p of plays) {
+      if (cap && p.score > now - AHEAD * cap) {
+        const before = grant;
+        grant = p.granted;
+        p.score += AHEAD * castableNextTurn(p.probe, p.pos, p.k, cap);
+        grant = before;
+      }
+      if (!best || p.score > best.score) best = p;
+    }
     const played = hand[best.pos];
     hand.splice(best.pos, 1);
     if (best.mdfc) st.mdfcAsLand++;
@@ -1483,7 +1552,7 @@ function comboSummary(st, games, turns, batches) {
 }
 
 // Spells whose cost reduction we can't model would skew the on-curve average.
-const headlineWeight = (d) => (d.spell.costReduction ? 0 : d.count);
+const headlineWeight = (d) => (d.spell.costReduction && !d.spell.domain ? 0 : d.count);
 
 // Copy-weighted average of per-spell rates from raw counts (arrays aligned with `tracked`).
 function weighted(defs, tracked, inHand, onCurve, enough, given) {
@@ -1542,7 +1611,7 @@ function summarize(st, defs, tracked, extra, curveTurn) {
   // Weighted averages. The independent-spells margin is only a fallback for tiny runs.
   let w = 0, s = 0, s2 = 0, v = 0, v2 = 0;
   for (const sp of spells) {
-    const c = sp.costReduction ? 0 : sp.copies;
+    const c = sp.costReduction && !sp.domain ? 0 : sp.copies;
     w += c; s += c * sp.onCurve; s2 += c * sp.onCurveGivenEnough;
     v += (c * sp.onCurveMoe) ** 2; v2 += (c * sp.onCurveGivenEnoughMoe) ** 2;
   }

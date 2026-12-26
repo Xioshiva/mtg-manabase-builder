@@ -112,9 +112,10 @@ export function verdict(a, b) {
 }
 
 // The best single swaps of one land for another, best first:
-// [{ from, to, gain, clear, cost, shown }], with indexes into tuner.cards. cost is the change in
-// price, shown the change in the headline number. Surveil lands and lands that do more than make mana are never swapped out, and lands with a drawback the
-// simulator doesn't play are never swapped in.
+// [{ from, to, gain, clear, cost, shown, helps, hurts }], with indexes into tuner.cards. cost is
+// the change in price, shown the change in the headline number, helps and hurts the spells it
+// changes the most (see spellChanges). Surveil lands and lands that do more than make mana are
+// never swapped out, and lands with a drawback the simulator doesn't play are never swapped in.
 // locked: cardKeys of lands that must stay.
 // limit, prices, owned: only swaps that fit the budget. Over the budget already, only swaps that
 // save real money, however they score.
@@ -163,8 +164,18 @@ export async function suggestSwaps(tuner, counts, opts, sim) {
   const [before, ...after] = await run([counts, ...top.map((s) => s.next)], games, 778);
   return top.map(({ from, to, cost: c }, k) => {
     const { gain } = pairedGain(before, after[k]);
-    return { from, to, cost: c, gain, clear: verdict(before, after[k]) === 'better', shown: headline(after[k]) - headline(before) };
+    return { from, to, cost: c, gain, clear: verdict(before, after[k]) === 'better', shown: headline(after[k]) - headline(before), ...spellChanges(before, after[k]) };
   }).sort((a, b) => b.gain - a.gain).slice(0, show);
+}
+
+// The spell a swap makes castable on curve more often, and the one it costs the most, as
+// { name, by }, or null when no spell moves by a point. A small average gain can hide both.
+function spellChanges(before, after) {
+  if (before.combo) return { helps: null, hurts: null };
+  const old = new Map(before.spells.map((s) => [s.name, s.onCurve]));
+  const moves = after.spells.map((s) => ({ name: s.name, by: s.onCurve - old.get(s.name) })).sort((a, b) => b.by - a.by);
+  const best = moves[0], worst = moves[moves.length - 1];
+  return { helps: best?.by >= 0.01 ? best : null, hurts: worst?.by <= -0.01 ? worst : null };
 }
 
 // The number a swap is shown by: spells castable on curve, or the combo by the last turn.

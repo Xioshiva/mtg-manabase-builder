@@ -785,6 +785,10 @@ function parseSpell(face, card) {
   if (spell.extraLandDrops && /you may play lands from your graveyard/.test(text)) notes.push('The extra land drop is modelled; playing lands from the graveyard is not');
   // The turn we check "on curve": its mana value, plus any extra mana it asks for.
   spell.curveTurn = spell.cmc + (spell.extraCost ? spell.extraCost.generic + spell.extraCost.pips.length : 0);
+  // A domain spell is checked on turn 3, when three lands can have all five basic land types,
+  // or on the turn its cheapest cost allows if that is later. Checking Leyline Binding on turn
+  // 6 would say nothing about the land types a deck plays it for.
+  if (spell.domain) spell.curveTurn = Math.min(spell.curveTurn, Math.max(3, spell.cmc - Math.min(spell.cost.generic, 5 * spell.domain)));
   if (spell.etbMana && !spell.isPermanent) notes.push('Its mana is added when it resolves and lasts until the end of the turn');
   if (spell.isPermanent) {
     const mana = parseManaAbilities(face.oracle_text || '', { selfName: face.name || card.name });
@@ -928,7 +932,7 @@ export function normalizeCard(sc, count = 1) {
     if (/\b(?:has|have) [^"'\n]*["']\{t\}[^"']*: add\b/i.test(stripReminder(front.oracle_text || ''))) {
       def.notes.push('The mana ability it gives other permanents is not modelled');
     }
-    if (def.spell.domain) def.notes.push('Domain makes it cheaper for each basic land type you control. The simulator applies that, but leaves it out of the on-curve average because its curve turn depends on your lands');
+    if (def.spell.domain) def.notes.push(`Domain makes it cheaper for each basic land type you control. The simulator applies that, and checks it on turn ${def.spell.curveTurn}`);
     else if (def.spell.costReduction) def.notes.push('Cost reduction is not modelled, so it is left out of the on-curve average');
   }
   def.fromHand = parseHandAbilities(front.oracle_text, front.cmc ?? sc.cmc ?? 0);
