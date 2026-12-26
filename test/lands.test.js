@@ -173,7 +173,7 @@ test('fetchOriginals takes the first paper printing, by full name only', async (
     ] }) };
   };
   const got = await fetchOriginals(['Lightning Bolt', dfc.name, 'Only Borderless'], { fetchImpl });
-  assert.match(asked, /prefer:oldest game:paper is:default/);
+  assert.match(asked, /prefer:oldest game:paper is:default lang:en/);
   assert.deepEqual(got, {
     'lightning bolt': { src: 'alpha', artist: 'Someone' },
     'fable of the mirror-breaker // reflection of kiki-jiki': { src: dfc.card_faces[0].image_uris.normal, artist: 'Someone Else' },

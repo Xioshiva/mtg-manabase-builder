@@ -89,14 +89,14 @@ export async function fetchPrices(names, currency = 'eur', { fetchImpl = globalT
   return landPrices(cards, currency);
 }
 
-// The picture of each card's first paper printing, the regular version rather than a showcase or
+// The picture of each card's first paper printing in English, the regular version rather than a showcase or
 // borderless one: { cardKey(name): { src, artist } }, or null for a card without such a printing.
 // Takes full names ("Front // Back"); at most 20 fit in one search.
 export const ORIGINALS_PER_SEARCH = 20;
 export async function fetchOriginals(names, { fetchImpl = globalThis.fetch } = {}) {
   const out = Object.fromEntries(names.map((n) => [cardKey(n), null]));
   const q = names.map((n) => `!"${n.replace(/"/g, '')}"`).join(' or ');
-  for (const c of await searchAll(`(${q}) prefer:oldest game:paper is:default`, { fetchImpl, limit: 200 })) {
+  for (const c of await searchAll(`(${q}) prefer:oldest game:paper is:default lang:en`, { fetchImpl, limit: 200 })) {
     // Another card can have one of these names on its back face; only a full match counts.
     const key = cardKey(c.name);
     const src = cardImage(c, 'normal');

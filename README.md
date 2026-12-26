@@ -23,7 +23,7 @@ node server.js          # then open http://localhost:5173
 
 On Windows you can also double-click `Start Manabase Builder.cmd`. It starts the app and opens the Tune page. Keep its window open while you use the page. `node server.js --open` does the same on any system.
 
-Your browser fetches card data from Scryfall and caches it locally. Cards are shown as they were first printed on paper; the rules text and prices the app uses are today's.
+Your browser fetches card data from Scryfall and caches it locally. Cards are shown as they were first printed on paper in English; the rules text and prices the app uses are today's.
 
 The strip at the top of both pages is your manabase drawn with its own art: each land is as wide as its share of your lands, and it changes as you do. The pages follow your system's light or dark setting. Their fonts (Grenze and Alegreya Sans, both under the SIL Open Font License) are in `public/fonts`, so nothing but card data, card images and the mana symbols (all from Scryfall) comes from the network.
 
@@ -57,9 +57,8 @@ To load a deck, paste the list (Arena or MTGO export) in the Text tab, or paste 
 Once a deck is loaded, the Cards tab shows every card with its picture, grouped by type:
 
 - **+ and −** change the number of copies. The text list stays in step, so you can switch between Cards and Text at any time.
-- **Add a card by name** with the box above the cards. Names autocomplete from Scryfall.
+- **Add a card by name**, lands included, with the box above the cards. Names autocomplete from Scryfall.
 - **The padlock on a land** locks it. The search never swaps a locked land, in either mode. Click it again to unlock. When you set a land count, the unlocked lands grow or shrink to meet it; if every land is locked, the results say the count couldn't change.
-- **Dual lands legal in the format** for your colors are listed under your lands, best first, with + to add one. The list comes from Scryfall's legality data for the format you pick, so it changes when you switch formats. When a color is short of sources, the results also name the duals that would help.
 - **Use these lands in my list**, under the suggested manabase, swaps your lands for the suggested ones. It asks first if you changed the deck after the analysis.
 - **Sideboard, Companion and Maybeboard** sections from your list are shown under the main deck and kept when the list is rewritten. Only the main deck (and commander) is simulated.
 - **Save** keeps the deck, its format and its locked lands in this browser under the name you give it. Open it again from the Saved decks menu. **Download .txt** saves the list as a file.
@@ -108,7 +107,14 @@ Tests: `npm test`
 
 ## Combo odds
 
-Open **Combo** under the deck and pick the pieces, or type them: one combo per line, ` + ` between pieces, ` / ` between cards that can fill the same spot.
+Open **Combo** on either page and choose **Pick combo cards**. The picker shows the cards in your deck; choose every piece you need together. Then, for each piece:
+
+- **Or another card** adds cards that can do the same job, so you need only one of them.
+- The menu under it says how the piece is used: cast on the winning turn, cast any turn, in play a turn before, or only in hand.
+
+**Extra mana on that turn** is mana you need beyond the pieces' own costs, and **Add a different combo** adds a second way to win. The Turns menu sets how far to look.
+
+You can also type a combo under **Type it as text instead** (the command line takes the same text): one combo per line, ` + ` between pieces, ` / ` between cards that can fill the same spot.
 
 ```
 Thassa's Oracle + Demonic Consultation / Tainted Pact
@@ -117,7 +123,7 @@ Show and Tell + hand: Emrakul, the Aeons Torn
 Devoted Druid + Vizier of Remedies + {3}
 ```
 
-Instants, sorceries and cards that win as they enter (Thassa's Oracle) are cast on the winning turn. Other permanents may be cast on any turn before it. To change that, put a word in front of a piece: `early:` for one that must have been in play since an earlier turn, `now:` for one that must be cast on the winning turn, `hand:` for one that only has to be in hand. Mana symbols are extra mana needed on the winning turn. The page shows how it read each piece.
+Instants, sorceries and cards that win as they enter (Thassa's Oracle) are cast on the winning turn. Other permanents may be cast on any turn before it. To change that, put a word in front of a piece: `early:` for one that must have been in play since an earlier turn, `now:` for one that must be cast on the winning turn, `hand:` for one that only has to be in hand. Mana symbols are extra mana needed on the winning turn.
 
 For each turn you get two numbers: how often the combo is **completed** by then (every piece there, and the mana and colors to cast what is left on the same turn), and how often every **piece was found**. A wide gap between them is a mana problem; two low numbers mean the deck needs more pieces, tutors or cantrips.
 
@@ -266,7 +272,8 @@ public/lib/tune.js       versions of a deck, their cost, and the best single swa
 public/app.js            the Build page
 public/tune.js           the Tune page (tune.html)
 public/shared.js         card data, prices and simulation threads for both pages
-public/editor.js         the card view of the deck (+/−, locks, dual lands)
+public/editor.js         the card view of the deck (+/−, locks)
+public/combo-box.js      picking a combo from the deck's cards, on both pages
 public/sim-worker.js     one simulation thread for the web page
 cli.js, server.js        command line tool and static server
 worker.js                deck link import for the online version

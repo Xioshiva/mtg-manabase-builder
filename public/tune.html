@@ -39,11 +39,17 @@
       </div>
       <details id="comboBox" class="combo">
         <summary>Combo <span class="hint">how often it's done by each turn</span></summary>
-        <textarea id="combo" rows="2" spellcheck="false" aria-label="Combos, one per line" placeholder="Thassa's Oracle + Demonic Consultation / Tainted Pact"></textarea>
+        <div id="comboBuild" class="combo-build"></div>
         <div id="comboRead" class="hint combo-read" aria-live="polite"></div>
-        <div class="controls"><label>Turns to look at
-          <select id="comboTurns"><option>6</option><option selected>8</option><option>10</option><option>12</option></select>
-        </label></div>
+        <div class="controls" data-with-combo>
+          <label>Turns to look at
+            <select id="comboTurns"><option>6</option><option selected>8</option><option>10</option><option>12</option></select>
+          </label>
+        </div>
+        <details class="hint combo-help"><summary>Type it as text instead</summary>
+          <p>One combo per line, with <code>+</code> between pieces and <code>/</code> between cards that do the same job. Put <code>hand:</code>, <code>early:</code> or <code>now:</code> in front of a piece to change how it is used.</p>
+          <textarea id="combo" rows="3" spellcheck="false" aria-label="Combos, one per line" placeholder="Thassa's Oracle + Demonic Consultation / Tainted Pact"></textarea>
+        </details>
       </details>
       <div id="problems"></div>
     </section>

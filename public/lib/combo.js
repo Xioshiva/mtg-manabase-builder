@@ -30,10 +30,24 @@ export function parseCombos(text) {
   return combos;
 }
 
+// Writes combos in the shape parseCombos returns ([{ pieces }]) back as text.
+export function formatCombos(combos) {
+  return combos.map((c) => c.pieces.map((p) => p.mana ?? `${p.mode ? `${p.mode}: ` : ''}${p.names.join(' / ')}`).join(' + ')).join('\n');
+}
+
+// "3G" or "{3}{G}" -> "{3}{G}"; '' for nothing, null if it isn't mana.
+export function readMana(text) {
+  const t = text.trim().toUpperCase().replace(/\s+/g, '');
+  if (!/^(\{(\d+|[WUBRGC](\/[WUBRGP])?|2\/[WUBRG])\}|\d+|[WUBRGC])*$/.test(t)) return null;
+  return (t.match(/\{[^}]+\}|\d+|[WUBRGC]/g) ?? []).map((x) => (x[0] === '{' ? x : `{${x}}`)).join('');
+}
+// The short way to write it: "{3}{G}" -> "3G". Hybrid mana keeps its braces.
+export const manaText = (mana) => mana.replace(/\{(\d+|[WUBRGC])\}/gi, '$1');
+
 // How a piece is used when the user didn't say. Instants and sorceries, and permanents that
 // win as they enter (Thassa's Oracle), are cast on the winning turn. Other permanents can be
 // cast on any turn before it.
-function defaultMode(def) {
+export function defaultMode(def) {
   if (def.land) return 'any';
   return !def.spell.isPermanent || def.spell.winsOnEnter ? 'now' : 'any';
 }
@@ -62,9 +76,9 @@ export function resolveCombos(combos, cards) {
       for (const name of p.names) {
         const ci = find(name);
         if (ci < 0) { problems.push(`${name} isn't in the main deck, so the combo can't use it.`); continue; }
-        if (p.mode !== 'hand' && cards[ci].spell?.noCost) { problems.push(`${cards[ci].name} has no mana cost, so it can't be cast. Put "hand:" in front if it only has to be in hand.`); continue; }
+        if (p.mode !== 'hand' && cards[ci].spell?.noCost) { problems.push(`${cards[ci].name} has no mana cost, so it can't be cast. If it only has to be in your hand, mark it that way ("hand:").`); continue; }
         const isSpell = cards[ci].spell && !cards[ci].spell.isPermanent;
-        if (p.mode === 'early' && isSpell) { problems.push(`${cards[ci].name} doesn't stay in play, so "early:" is ignored.`); found.push({ ci, mode: 'now' }); continue; }
+        if (p.mode === 'early' && isSpell) { problems.push(`${cards[ci].name} doesn't stay in play, so it counts as cast on the winning turn.`); found.push({ ci, mode: 'now' }); continue; }
         if (p.mode === 'now' && cards[ci].land) { found.push({ ci, mode: 'any' }); continue; }
         if (!found.some((x) => x.ci === ci)) found.push({ ci, mode: p.mode ?? defaultMode(cards[ci]) });
       }
