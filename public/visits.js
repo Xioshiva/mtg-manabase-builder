@@ -4,7 +4,7 @@
 
 // The site's token from the dashboard. It isn't a secret: every visitor's browser gets it.
 // Nothing is counted while it is empty.
-export const TOKEN = '';
+export const TOKEN = 'f82c45a0854242cea2c36cf4e8fddde3';
 const HOST = 'mtg-manabase-builder.manabase.workers.dev';
 
 // The local version and test copies aren't counted.
