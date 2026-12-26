@@ -128,8 +128,8 @@ console.log('\nOn-curve castability (when held on its turn):');
 for (const s of main.sim.spells.sort((a, b) => a.cmc - b.cmc)) console.log(`  ${pct(s.onCurve)} ±${(s.onCurveMoe * 100).toFixed(1).padStart(4)}  MV${s.cmc} ${s.copies}x ${s.name}${s.isDraw ? ' (draw)' : ''}${s.domain ? ' (domain)' : s.costReduction ? ' (cost reduction not modelled)' : s.free ? ' (usually free, not in the average)' : ''}${s.curveTurn !== s.cmc ? ` (checked turn ${s.curveTurn})` : ''}`);
 console.log('\nLand count sweep:');
 for (const s of r.sweep) console.log(`  ${s.lands} lands: on curve ${pct(s.castOnCurve)} · 4th land T4 ${pct(s.fourthLandOnTurn4)} · flood ${pct(s.floodRate)} · mana by T7 ${s.manaSpent.toFixed(1)}${s.combo ? ` · combo by T${s.combo.turns.length} ${pct(s.combo.turns.at(-1).win)}, by T${Math.ceil(s.combo.turns.length / 2)} ${pct(s.combo.turns[Math.ceil(s.combo.turns.length / 2) - 1].win)}` : ''}`);
-console.log('\nPlay or draw:');
-for (const [side, where] of [['play', 'on the play'], ['draw', 'on the draw']]) {
+if (r.playDraw) console.log('\nPlay or draw:');
+for (const [side, where] of r.playDraw ? [['play', 'on the play'], ['draw', 'on the draw']] : []) {
   const s = r.playDraw.sides[side].curve, c = r.playDraw.cut[side];
   const pts = (get, k = 100) => { const d = (get(c.after.curve) - get(c.before.curve)) * k; return (d >= 0 ? '+' : '') + d.toFixed(k === 1 ? 2 : 1); };
   console.log(`  ${where}: on curve ${pct(s.castOnCurve)} · 4th land T4 ${pct(s.turns[3].hitLandDrop)} · mana by T7 ${s.manaSpent.toFixed(1)} · flood ${pct(s.floodRate)}`);

@@ -260,11 +260,10 @@ function render(r) {
     ${r.sweep.map((s) => `<tr${s.delta === 0 ? ' class="now"' : ''}><td class="n">${s.lands}</td><td class="n">${pct(s.castOnCurve)}</td><td class="n">${pct(s.fourthLandOnTurn4)}</td><td class="n">${pct(s.floodRate)}</td><td class="n">${s.manaSpent.toFixed(1)}</td>${s.combo ? `<td class="n">${pct(s.combo.turns[Math.ceil(r.combo.turns / 2) - 1].win)}</td><td class="n">${pct(s.combo.turns[r.combo.turns - 1].win)}</td>` : ''}</tr>`).join('')}
     </table></div></section>`);
 
-  const mine = count((sug || cur).lands);
-  html.push(`<section class="panel" id="r-playdraw" data-nav="Play or draw"><h2>Play or draw</h2>
+  if (r.playDraw) html.push(`<section class="panel" id="r-playdraw" data-nav="Play or draw"><h2>Play or draw</h2>
     ${playDrawTable(r.playDraw.sides)}
     <h3>Can you cut a land?</h3>
-    ${cutCards(r.playDraw.cut, { lands: mine })}</section>`);
+    ${cutCards(r.playDraw.cut, { lands: count((sug || cur).lands) })}</section>`);
 
   html.push(`<section class="panel" id="r-draw" data-nav="Card draw"><h2>Draw spells and tutors</h2>
     ${r.drawSpells.length ? `<div class="table-wrap"><table><tr><th>Card</th><th class="n">Copies</th><th class="n">Mana value</th><th>Read as</th></tr>

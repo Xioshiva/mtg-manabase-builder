@@ -30,7 +30,7 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 /* Limited decks come from a pool: no prices, and no lands to look up. */
-body.pool [data-not-pool], body:not(.pool) [data-pool] { display: none !important; }
+body.pool [data-not-pool], body:not(.pool) [data-pool], body.commander [data-not-commander] { display: none !important; }
 html { scroll-padding-top: 64px; }
 body { margin: 0; font: 17px/1.45 'Alegreya Sans', 'Segoe UI', system-ui, sans-serif; font-variant-numeric: lining-nums; background: var(--bg); color: var(--text); }
 main, footer, .bar, .credit { max-width: 1360px; margin: 0 auto; padding-inline: max(20px, env(safe-area-inset-left)) max(20px, env(safe-area-inset-right)); }

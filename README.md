@@ -10,7 +10,7 @@ Paste a Magic: The Gathering decklist, or a Moxfield or MTGTop8 deck link, and t
 6. **Gives your combo's odds by turn**. Name the pieces, and it plays your cantrips, tutors and rituals to assemble them, says how often the combo is done by each turn, and can pick the lands that get there soonest.
 7. **Builds on a budget**. Set the most your lands may cost, in euros or dollars, and it finds the best manabase that fits.
 8. **Lets you tune by hand**. On the Tune page you add and remove lands and see the odds, the combo and the price change at once.
-9. **Compares the play and the draw**, and says for each whether you can cut a land, and which one.
+9. **Compares the play and the draw**, and says for each whether you can cut a land, and which one (not for Commander and Duel Commander).
 10. **Shows when your commander comes down**. In Commander and Duel Commander, you get the odds of casting it by each turn up to turn 10.
 
 Standard, Pioneer, Modern, Duel Commander, Commander and Limited (draft and sealed) are supported (see `public/lib/formats.js`).
@@ -179,12 +179,11 @@ node scripts/explain-cards.js                  # each card's rules text next to 
 - **Mana spent by turn 7**: the total mana the bot actually used. Missed land drops, tapped lands and flood all lower it.
 - **Flooded**: games where you drew at least four more lands than the deck needs by turn 7.
 - **Life paid**: life spent on shocklands played untapped, fetching, lands that cost life for colored mana (painlands, Starting Town), and lands that cost life on every tap (City of Brass, Mana Confluence, Ancient Tomb).
-
 - **Casting your commander** (Commander and Duel Commander): how often you have had the mana and colors to cast it by each turn, up to turn 10. It counts from the first turn the mana was there, even if the bot had something else to cast. The bot plays its usual game and doesn't rush ramp to get there, and commander tax isn't counted, since this is the first cast. Partners get a table each.
 
 ### Cutting a land
 
-The **Play or draw** section, on both pages, takes out one copy of each land in turn, puts a blank two-mana spell in its place and plays the same games again, once on the play and once on the draw.
+The **Play or draw** section, on both pages (not for Commander and Duel Commander), takes out one copy of each land in turn, puts a blank two-mana spell in its place and plays the same games again, once on the play and once on the draw.
 
 - **Which land**: the one whose loss hurts casting your spells the least, by the same score the land search uses. Lands within the margin of error of it are listed as about as good to cut. Surveil lands, locked lands, lands that make two or more mana and lands that do more than make mana are never picked.
 - **No**: the deck spends clearly less mana by turn 7 (more than 0.5% less, and more than twice the error).
@@ -313,11 +312,13 @@ public/lib/analysis.js   puts it all together
 public/lib/formats.js    format rules (add new formats here)
 public/lib/tune.js       versions of a deck, their cost, and the best single swaps
 public/lib/playdraw.js   on the play against on the draw, and which land to cut
+public/lib/commander.js  how often the commander can be cast by each turn
 public/app.js            the Build page
 public/tune.js           the Tune page (tune.html)
 public/play-draw.js      draws the play or draw section on both pages
 public/shared.js         card data, prices and simulation threads for both pages
 public/editor.js         the card view of the deck (+/−, locks)
+public/commander-odds.js the odds of casting the commander by turn, on both pages
 public/combo-box.js      picking a combo from the deck's cards, on both pages
 public/visits.js         counts visits to the online version (Cloudflare Web Analytics)
 public/sim-worker.js     one simulation thread for the web page
