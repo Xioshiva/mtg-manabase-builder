@@ -1,7 +1,7 @@
 import { parseDecklist, cardKey, formatDecklist, changeCount, replaceLands, keepPool, looksLimited } from './lib/decklist.js';
 import { FORMATS } from './lib/formats.js';
 import { normalizeCard, isBasicName } from './lib/cards.js';
-import { recognizeDeckLink, linkProblem } from './lib/importers.js';
+import { recognizeDeckLink, linkProblem, goldfishExport } from './lib/importers.js';
 import { buildModel, runAnalysis, commandersOf, namesToLookUp } from './lib/analysis.js';
 import { createDeckStore } from './lib/deckstore.js';
 import { parseCombos, resolveCombos } from './lib/combo.js';
@@ -325,8 +325,26 @@ function importStatus(text, bad = false) {
   $('importStatus').classList.toggle('bad', bad);
 }
 
+// Opens the box with its old list selected, so pasting replaces it.
+function askForPaste() {
+  showView('text');
+  $('deck').focus({ preventScroll: true });
+  $('deck').select();
+}
+
+// MTGGoldfish can't be imported from, so this links to the deck's list for the person to copy.
+function pasteFromGoldfish(url) {
+  importStatus('MTGGoldfish doesn\'t let apps read its decks, but you can copy it over: open ');
+  const a = document.createElement('a');
+  Object.assign(a, { href: url, target: '_blank', rel: 'noopener', textContent: 'this deck\'s Arena export' });
+  $('importStatus').append(a, ', copy the list and paste it in the box below.');
+  askForPaste();
+}
+
 async function importLink() {
   const link = $('deckLink').value.trim();
+  const goldfish = goldfishExport(link);
+  if (goldfish) { pasteFromGoldfish(goldfish); return; }
   const known = recognizeDeckLink(link);
   if (!known) { importStatus(linkProblem(link), true); $('deckLink').focus(); return; }
   $('importLink').disabled = true;
@@ -346,9 +364,7 @@ async function importLink() {
     // Pasting always works, so open the box for it.
     const how = known.site === 'Moxfield' ? 'In Moxfield, use Export, then Copy for MTGA,' : 'On MTGTop8, open the deck and use its MTGO export,';
     importStatus(`Couldn't import from ${known.site}: ${err.message}. ${how} and paste the list in the box below.`, true);
-    showView('text');
-    $('deck').focus({ preventScroll: true });
-    $('deck').select(); // so pasting replaces the old list
+    askForPaste();
   } finally {
     $('importLink').disabled = false;
   }

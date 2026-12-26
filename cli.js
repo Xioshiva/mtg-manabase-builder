@@ -16,7 +16,7 @@ import { parseBudget, formatMoney, CURRENCIES } from './public/lib/budget.js';
 import { landOptions } from './public/lib/lands.js';
 import { buildModel, runAnalysis, deckColors, namesToLookUp } from './public/lib/analysis.js';
 import { getFormat } from './public/lib/formats.js';
-import { recognizeDeckLink, importDeckLink } from './public/lib/importers.js';
+import { recognizeDeckLink, importDeckLink, linkProblem } from './public/lib/importers.js';
 import { createNodeSimulator, parseThreads } from './node-pool.js';
 
 const args = process.argv.slice(2);
@@ -29,6 +29,9 @@ if (recognizeDeckLink(file)) {
   process.stderr.write(`Importing from ${recognizeDeckLink(file).site}…\n`);
   imported = await importDeckLink(file);
   deckText = imported.text;
+} else if (/mtggoldfish\.com\//i.test(file)) {
+  console.error(linkProblem(file));
+  process.exit(1);
 } else deckText = readFileSync(file, 'utf8');
 const format = getFormat(opt('--format', (imported && imported.format) || 'standard'));
 const parsed = parseDecklist(deckText);

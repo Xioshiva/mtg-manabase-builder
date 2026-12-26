@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseMtgtop8Url, fetchMtgtop8Deck } from '../public/lib/mtgtop8.js';
-import { recognizeDeckLink, linkProblem } from '../public/lib/importers.js';
+import { recognizeDeckLink, linkProblem, goldfishExport, deckApi } from '../public/lib/importers.js';
 import { parseDecklist, cardKey, indexCards } from '../public/lib/decklist.js';
 
 // Shape of a real MTGTop8 MTGO export (no "Deck" header, "Sideboard" line before the sideboard).
@@ -21,7 +21,7 @@ test('routes links to the right importer', () => {
 });
 
 test('says what is wrong with a link it cannot import', () => {
-  for (const [link, why] of [['', /first/], ['https://www.mtgtop8.com/event?e=92058&f=ST', /whole event/], ['https://moxfield.com/users/me', /isn't for a deck/], ['https://archidekt.com/decks/1', /paste the list/]]) {
+  for (const [link, why] of [['', /first/], ['https://www.mtggoldfish.com/deck/7840407#paper', /arena_download\/7840407 and paste/], ['https://www.mtggoldfish.com/archetype/standard-izzet', /isn't for a single deck/], ['https://www.mtgtop8.com/event?e=92058&f=ST', /whole event/], ['https://moxfield.com/users/me', /isn't for a deck/], ['https://archidekt.com/decks/1', /paste the list/]]) {
     assert.equal(recognizeDeckLink(link), null, link);
     assert.match(linkProblem(link), why);
   }
@@ -49,4 +49,21 @@ test('matches MTGTop8 split names and names typed without accents', () => {
   ]);
   assert.equal(index.get(cardKey('Unholy Annex')).name, 'Unholy Annex // Ritual Chamber');
   assert.equal(index.get(cardKey('Kili the Resourceful')).name, 'Kíli the Resourceful');
+});
+
+test('sends MTGGoldfish links to the page to copy the list from, and never fetches them', async () => {
+  const page = 'https://www.mtggoldfish.com/deck/arena_download/7840407';
+  for (const link of ['https://www.mtggoldfish.com/deck/7840407#paper', 'mtggoldfish.com/deck/visual/7840407', page]) assert.equal(goldfishExport(link), page);
+  assert.equal(goldfishExport('https://www.mtggoldfish.com/archetype/standard-izzet'), null);
+  assert.equal(goldfishExport('https://moxfield.com/decks/7840407'), null);
+  const { status } = await deckApi(page, { fetchImpl: () => assert.fail('fetched') });
+  assert.equal(status, 400);
+});
+
+test('reads lists with an Arena About section or MTGGoldfish card versions', () => {
+  const arena = parseDecklist('About\nName 4 Color Control\n\nDeck\n4 Opt\n\nSideboard\n2 Negate\n');
+  assert.deepEqual([arena.main, arena.sideboard], [[{ name: 'Opt', count: 4 }], [{ name: 'Negate', count: 2 }]]);
+  const versions = parseDecklist('4 Opt <extended> [ELD] (F)\n2 Island <251> [THB]\n\n2 Negate [M20]');
+  assert.deepEqual(versions.main, [{ name: 'Opt', count: 4 }, { name: 'Island', count: 2 }]);
+  assert.deepEqual(versions.sideboard, [{ name: 'Negate', count: 2 }]);
 });
