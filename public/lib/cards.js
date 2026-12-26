@@ -93,7 +93,9 @@ export function parseManaAbilities(text, { selfName = null } = {}) {
   for (const line of stripReminder(text).split('\n')) {
     // An ability word ("Metalcraft — ") doesn't change the ability.
     const l = line.toLowerCase().trim().replace(/^[a-z' ]+ — (?=\{t\})/, '')
-      .replace(/ if [^.]+ has a luck counter on it, instead add [^.]+\./, ''); // Gemstone Caverns: just {C}
+      .replace(/ if [^.]+ has a luck counter on it, instead add [^.]+\./, '') // Gemstone Caverns: just {C}
+      // Loot, the Nexus: its own power is always one of them.
+      .replace(/: choose a color\. add one mana of that color for each different power among creatures you control/, ': add one mana of any one color');
     // Bloom Tender: "{T}: For each color among permanents you control, add one mana of that color."
     if (/^\{t\}: for each color among permanents you control, add one mana of that color\.?$/.test(l)) {
       out.ownColors = true;
@@ -172,6 +174,9 @@ export function parseManaAbilities(text, { selfName = null } = {}) {
       kind = spellKind(spend[1]);
       if (kind === 'unknown') out.notes.push(`Mana only for ${spend[1]} is ignored`);
       if (/chosen type/.test(l)) out.notes.push('Treats "creature of the chosen type" mana as usable for any creature');
+    } else if (/this mana can't be spent to cast spells from your hand/.test(l)) {
+      kind = 'unknown'; // Heartwood Crafter
+      out.notes.push("Its mana can't cast spells from your hand, so it is ignored");
     } else if (/spend this mana only to activate abilities/.test(l)) {
       kind = 'unknown'; // Shang-Chi: its mana can't cast spells
       out.notes.push('Mana only for activating abilities is ignored');
@@ -464,7 +469,11 @@ export function parseLand(face, producedFallback) {
     // Battle lands (Prairie Stream): "unless you control two or more basic lands".
     else if ((m = lower.match(/unless you control (two|three) or more basic lands/))) { land.etb = 'basic'; land.etbCount = COUNT_WORDS[m[1]]; }
     else if (/unless you have two or more opponents/.test(lower)) land.etb = 'multiplayer';
-    else if (/unless it's your first, second, or third turn/.test(lower)) land.etb = 'earlyTurns';
+    // Turbulent Shore: three opponents reach eight lands between them around turn 3, one opponent never does in time.
+    else if (/unless your opponents control eight or more lands/.test(lower)) {
+      land.etb = 'opponentLands';
+      land.notes.push('Counted as untapped from turn 4 with three opponents, and as always tapped against one');
+    } else if (/unless it's your first, second, or third turn/.test(lower)) land.etb = 'earlyTurns';
     else if (/unless a player has (\d+) or less life/.test(lower)) {
       land.etb = 'lowLife';
       land.notes.push('"Unless a player has 13 or less life" is treated as tapped on turns 1-4, untapped after');
@@ -550,12 +559,32 @@ function dropConditional(line, notes) {
     if (!SELECTION.test(sen)) return true;
     let why = null;
     if (/\bif (an|each) opponent|\bif a player\b/.test(sen)) why = 'only if an opponent meets a condition';
+    else if (/\bopponent may have you draw\b/.test(sen)) why = 'only if an opponent lets you';
+    else if (/\bhave target opponent draw\b/.test(sen)) why = 'for an opponent';
+    else if (/^when that creature dies\b/.test(sen)) why = 'only when a creature dies';
+    else if (/\bdraw a card if you control a permanent with a counter on it/.test(sen)) why = 'only if you control a permanent with a counter on it';
+    else if (/\bdraw a card for each (?:attacking|color among other)/.test(sen) || /\bfor each card discarded this way/.test(sen) && /discard your hand/.test(sentences[k - 1] || '')) why = 'a number of cards that depends on the game';
     else if (/^if you do\b/.test(sen) && k > 0 && /you may sacrifice/.test(sentences[k - 1])) why = 'only if you sacrifice something';
     else if (/\bif (\{[^}]+\})+ was spent/.test(sen)) why = `only if ${sen.match(/(\{[^}]+\})+(?= was spent)/)[0].toUpperCase()} was spent to cast it`;
     if (!why) return true;
     notes.push(`Draws ${why}, so the simulator doesn't count it`);
     return false;
   }).join(' ');
+}
+
+// "Choose one" is one mode: of several that draw or select, keep only the one that draws the most
+// (Make It So: both of its modes draw two cards, not four between them).
+function oneMode(lines) {
+  const drawn = (l) => num((l.toLowerCase().match(/(?:\bdraw|target player draws) (a|an|one|two|three|four|five|\d+) cards?/) || [])[1]);
+  const drop = new Set();
+  for (let i = 0; i < lines.length; i++) {
+    if (!/\bchoose one(?: —|\.|$)/i.test(lines[i].trim())) continue;
+    const modes = [];
+    for (let j = i + 1; j < lines.length && /^\s*[•●]/.test(lines[j]); j++) if (SELECTION.test(lines[j].toLowerCase())) modes.push(j);
+    const best = modes.reduce((a, j) => (a < 0 || drawn(lines[j]) > drawn(lines[a]) ? j : a), -1);
+    for (const j of modes) if (j !== best) drop.add(j);
+  }
+  return drop.size ? lines.filter((_, i) => !drop.has(i)) : lines;
 }
 
 // Uro, Archon of Cruelty: "Whenever Uro enters or attacks, ..."
@@ -581,7 +610,7 @@ export function parseDrawEffect(oracleText, typeLine, notes = []) {
   let modesCount = false;
   // "As an additional cost to cast this spell, discard a card" (Thrill of Possibility).
   const pitch = oracleText.toLowerCase().match(/as an additional cost to cast this spell, (?:sacrifice an? [a-z ]+ or )?discard (a|an|one|two|three) cards?\b/);
-  for (const raw of stripReminder(oracleText).split('\n')) {
+  for (const raw of oneMode(stripReminder(oracleText).split('\n'))) {
     let l = raw.toLowerCase().trim();
     if (!l) continue;
     if (/^\{t\}, sacrifice [^:]*:.*\bdraw a card at the beginning of the next turn's upkeep/.test(l)) { eff.delayedDraw++; continue; }
@@ -641,9 +670,10 @@ export function parseDrawEffect(oracleText, typeLine, notes = []) {
       eff.take = 1;
       eff.takeFilter = takeFilter(mill[2]);
     }
-    const discardFirst = l.match(/\bdiscard (a|an|one|two|three|\d+) cards?, then draw/);
+    // "Discard a card. If you do, draw two cards" (Test of Identity) is the same trade.
+    const discardFirst = l.match(/\bdiscard (a|an|one|two|three|\d+) cards?(?:, then|\. if you do,) draw/);
     if (discardFirst) { eff.discard += num(discardFirst[1]); eff.discardFirst = true; }
-    const discard = l.match(/\bthen discard (a|an|one|two|three|\d+) cards?/);
+    const discard = l.match(/\bthen discards? (a|an|one|two|three|\d+) cards?/);
     if (discard) eff.discard += num(discard[1]);
     if (discard && /then discard \w+ cards? unless you discard an? creature card/.test(l)) eff.discardOrCreature = true;
     const rummage = l.match(/\bdiscard up to (one|two|three|\d+) cards?, then draw that many cards/);
@@ -792,14 +822,15 @@ function parseLandSearch(l) {
   // Krosan Verge: "a Forest card and a Plains card".
   const two = l.match(/search your library for an? (\w+) card and an? (\w+) card, put them onto the battlefield( tapped)?/);
   if (two && typeBits(two[1]) && typeBits(two[2])) return { types: typeBits(two[0]), basicOnly: false, anyLand: false, count: 2, toHand: 0, tapped: !!two[3] };
-  const m = l.match(/search your library for (up to (one|two|three|four) |an? )(basic )?([a-z ,]*?)(land )?cards?(?: that share a land type)?(?: or a creature card with mana value \d or less)?(?:,| and)([^.]*)/);
+  // Final Frontier: "a basic land card or Planet card". Captain Kirk: "your library and/or graveyard for a basic land card or a card named ...".
+  const m = l.match(/search your library (?:and\/or graveyard )?for (up to (one|two|three|four) |an? )(basic )?([a-z ,]*?)(land )?cards?(?: that share a land type)?(?: or a creature card with mana value \d or less| or planet card| or a card named [^,]+)?(?:,| and)([^.]*)/);
   if (!m || (!m[5] && !typeBits(m[4]))) return null;
   // Each word before "card" must be a land type: not "artifact, creature, and/or land cards".
   if (m[4].split(/[ ,]+/).some((w) => w && w !== 'or' && !TYPE_BITS[w] && !/^(?:snow|gate|cave|desert|town|nonbasic)$/.test(w))) return null;
   const count = m[2] ? num(m[2]) : 1;
   const rest = m[6];
   const types = typeBits(m[4]) || ANY_COLOR;
-  const base = { types, basicOnly: !!m[3], anyLand: !m[3] && !typeBits(m[4]) };
+  const base = { types, basicOnly: !!m[3], anyLand: !m[3] && !typeBits(m[4]), ...(/ or planet card/.test(m[0]) && { orType: 'planet' }) };
   if (/put (?:it|them|that card|those cards) onto the battlefield/.test(rest)) return { ...base, count, toHand: 0, tapped: /onto the battlefield tapped/.test(rest) };
   if (/put one (?:of them )?onto the battlefield( tapped)? and the other into your hand/.test(rest)) return { ...base, count: 1, toHand: count - 1, tapped: /onto the battlefield tapped/.test(rest) };
   if (/put (?:it|them|that card|those cards) into your hand/.test(rest)) return { ...base, count: 0, toHand: count, tapped: false };
@@ -830,6 +861,9 @@ function parseLandEffects(text, isSpell) {
     // Cavalier of Thorns: a land from the top few cards. Treated as a search, which it nearly always finds.
     const top = l.match(/reveal the top (\w+) cards of your library\. put a land card from among them onto the battlefield( tapped)?/);
     if (top && num(top[1]) >= 5) ramp = { types: ANY_COLOR, basicOnly: false, anyLand: true, count: 1, toHand: 0, tapped: !!top[2] };
+    // U.S.S. Voyager: the next lands of the library, treated as a search too.
+    const dig = !/^whenever an?(?:other)? /.test(l) && l.match(/reveal cards from the top of your library until you reveal (a|two|three) land cards?\. put (?:that card|those land cards) onto the battlefield( tapped)?/);
+    if (dig) ramp = { types: ANY_COLOR, basicOnly: false, anyLand: true, count: num(dig[1]), toHand: 0, tapped: !!dig[2] };
     ramp = parseLandSearch(l) || ramp;
   }
   // Sakura-Tribe Elder: a free sacrifice, so it is used as soon as it enters.
@@ -845,10 +879,25 @@ function parseLandEffects(text, isSpell) {
 
 // "When this enters, create a tapped colorless land token named Everywhere that is every
 // basic land type" -> a land model for the token.
+// "... create a tapped Planet land token named New Planet with "{T}: Add one mana of any color."" works the same way.
 function parseLandToken(text) {
+  const any = text.match(/^when [^,]*\benters?, create an? (tapped )?[a-z ]*?land token[^."]* with "\{t\}: add one mana of any color\."/m);
+  if (any) return parseLand({ type_line: 'Land', oracle_text: `${any[1] ? 'This land enters tapped.\n' : ''}{T}: Add one mana of any color.` });
   const m = text.match(/^when(?:ever)? [^,]*\benters?\b[^,]*, create an? (tapped )?[a-z ]*?land token[^.]* every basic land type/m);
   if (!m) return null;
   return parseLand({ type_line: 'Land — Plains Island Swamp Mountain Forest', oracle_text: m[1] ? 'This land enters tapped.' : '' });
+}
+
+// "When this creature enters, create a Heartwood token" (an artifact with "{T}: Add {R} or {G}").
+function parseManaToken(text) {
+  return /^when [^,]*\benters\b[^,]*, create a heartwood token/m.test(text) ? COLOR_BITS.R | COLOR_BITS.G : 0;
+}
+
+// "Empower Jace 2" makes a Jace planeswalker token, which other cards look for (Fatehold Annex).
+// Only on entering or resolving, and not when X or a condition may make it nothing.
+function empowersJace(text, isSpell) {
+  return text.split('\n').some((l) => (isSpell ? !/^•/.test(l) || SELECTION.test(l) : /^when [^,]*\benters?\b/.test(l))
+    && !/^[^"]*\}[^"]*:/.test(l) && /(?:^|[.,] )empower jace \d/.test(l));
 }
 
 // Mana a permanent adds once as it enters, with no condition.
@@ -940,10 +989,12 @@ function parseSpell(face, card) {
       && /rather than pay this spell's mana cost|you may cast this spell without paying its mana cost/.test(text.replace(/^you may pay (?:\{[^}]+\})+ rather than.*$/m, '')),
     reduces: parseReducers(text), // makes other spells cheaper
     turnDraw: parseTurnDraw(text), // extra cards each turn
+    opponentsDraw: num((text.match(/^at the beginning of each opponent's (?:upkeep|draw step|end step), you draw (a|two) cards?\.?$/m) || [])[1]), // each opponent's turn
     search: parseSacSearch(stripReminder(face.oracle_text || '')), // Wayfarer's Bauble
     tokens: parseTokens(text, /\b(Instant|Sorcery)\b/.test(typeLine)), // Landers, Clues
     treasure: parseTreasure(text, /\b(Instant|Sorcery)\b/.test(typeLine)),
-    extraLandDrops: num((text.match(/you may play (an|one|two|three) additional lands? on each of your turns/) || text.match(/^each player may play (an) additional land on each of their turns/m) || [])[1]),
+    // An ability it only gains later doesn't count (Nog, Ambitious Cadet).
+    extraLandDrops: num((text.replace(/^\{[^:]*:.*$/gm, '').match(/you may play (an|one|two|three) additional lands? on each of your turns/) || text.match(/^each player may play (an) additional land on each of their turns/m) || [])[1]),
     // Explore, Summer Bloom: this turn only.
     extraLandNow: num((text.match(/^(?:.*\. )?you may play (?:up to )?(an|one|two|three) additional lands? this turn/m) || [])[1]),
     // Frantic Search, Peregrine Drake: "untap up to three lands".
@@ -953,6 +1004,8 @@ function parseSpell(face, card) {
     sacCost: null, // permanent types, one of which is sacrificed to cast it (Village Rites)
     leyline: /if [^.]+ is in your opening hand, you may begin the game with it on the battlefield/.test(text),
     grantTypes: grantedTypes(text),
+    manaToken: parseManaToken(text), // the colors of a mana artifact token it makes (Heartwood)
+    empowers: empowersJace(text, /\b(Instant|Sorcery)\b/.test(typeLine)),
     landToken: parseLandToken(text), // Overlord of the Hauntwoods' Everywhere
     etbMana: parseEtbMana(text) || parseRitual(text, typeLine), // [mask...] added when it enters (Outcaster Trailblazer) or resolves (Dark Ritual)
     // Mox Diamond: "you may discard a land card instead" of it going to the graveyard.
@@ -1207,9 +1260,9 @@ export function landSummary(land) {
   const etb = {
     untapped: 'untapped', shock: 'untapped (pay 2 life)', tapped: 'tapped', fast: 'untapped as one of your first three lands', fastTwo: 'untapped as one of your first two lands',
     slow: 'untapped from your third land', basic: land.etbCount > 1 ? `untapped with ${['', 'one', 'two', 'three'][land.etbCount]} basics` : 'untapped with a basic', check: 'untapped with the right land type',
-    reveal: 'untapped if you reveal the right land type', multiplayer: 'tapped in 1v1', unknown: 'tapped (unknown condition)',
+    reveal: 'untapped if you reveal the right land type', multiplayer: 'tapped in 1v1', opponentLands: 'untapped from turn 4 in multiplayer, tapped in 1v1', unknown: 'tapped (unknown condition)',
     earlyTurns: 'untapped on turns 1-3', lowLife: 'tapped until turn 5',
-    typeCount: `untapped with ${['', 'one', 'two', 'three', 'four', 'five'][land.etbCount]} other ${Object.keys(TYPE_BITS).filter((t) => land.etbTypes & TYPE_BITS[t]).map((t) => t[0].toUpperCase() + t.slice(1) + (t === 'plains' ? '' : 's')).join(' or ')}`, controlPerm: `untapped with ${land.etbPerm ? 'an ' + land.etbPerm : 'the right permanent'}`,
+    typeCount: `untapped with ${['', 'one', 'two', 'three', 'four', 'five'][land.etbCount]} other ${Object.keys(TYPE_BITS).filter((t) => land.etbTypes & TYPE_BITS[t]).map((t) => t[0].toUpperCase() + t.slice(1) + (t === 'plains' ? '' : 's')).join(' or ')}`, controlPerm: `untapped with ${land.etbPerm ? `${/^[aeiou]/.test(land.etbPerm) ? 'an' : 'a'} ${land.etbPerm}` : 'the right permanent'}`,
     behold: `untapped if you have ${land.etbPerm && /^[aeiou]/.test(land.etbPerm) ? 'an' : 'a'} ${land.etbPerm ? land.etbPerm[0].toUpperCase() + land.etbPerm.slice(1) : ''} in hand or in play`,
   }[land.etb];
   const extras = [];

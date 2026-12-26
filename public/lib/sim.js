@@ -9,6 +9,7 @@ import { payAll } from './combo.js';
 
 // A Treasure token: one mana of any color, used up when tapped.
 const TREASURE = { mask: ANY_COLOR, cond: [], restricted: [], extra: [] };
+const JACE = 'legendary planeswalker — jace token';
 const NONE = [];
 
 export function colorDemand(cards) {
@@ -175,7 +176,7 @@ export function simulateChunks(model, opts, from, to) {
   // Pieces that some way of winning needs in hand: never cast early.
   const holdIt = new Uint8Array(defs.length);
   if (combo) for (const l of combo.lines) for (const n of l.needs) if (n.mode === 'now' || n.mode === 'hand') holdIt[n.ci] = 1;
-  const helps = defs.map((d, i) => !!(isPiece[i] || (d.spell && (d.spell.effect || d.spell.find || d.spell.mana || d.spell.ramp || d.spell.etbMana || d.spell.landFromHand || d.spell.treasure || d.spell.landToken || d.spell.imprint || d.spell.search))));
+  const helps = defs.map((d, i) => !!(isPiece[i] || (d.spell && (d.spell.effect || d.spell.find || d.spell.mana || d.spell.ramp || d.spell.etbMana || d.spell.landFromHand || d.spell.treasure || d.spell.landToken || d.spell.manaToken || d.spell.imprint || d.spell.search))));
   const demand = colorDemand(combo ? defs.map((d, i) => ({ ...d, count: helps[i] ? d.count * (isPiece[i] ? 4 : 1) : 0 })) : defs);
 
   const st = emptyStats(turns, defs.length);
@@ -380,6 +381,7 @@ export function simulateChunks(model, opts, from, to) {
       case 'typeCount': return bf.filter((x) => (x.types | grant) & L.etbTypes).length < L.etbCount;
       case 'reveal': return !hand.some((ci, i) => i !== gone && defs[ci].land && (defs[ci].land.types & L.etbTypes));
       case 'multiplayer': return !fmt.multiplayer;
+      case 'opponentLands': return !fmt.multiplayer || turn < 4;
       case 'earlyTurns': return turn > 3;
       case 'lowLife': return turn < 5;
       case 'controlPerm': return !perms.some((p) => L.etbPerm.split(' ').every((w) => p.typeLine.includes(w)));
@@ -557,7 +559,7 @@ export function simulateChunks(model, opts, from, to) {
       const ci = lib[k];
       const L = defs[ci].land;
       const anyBasic = f.basicOnly && f.types === ANY_COLOR; // "a basic land card" finds Wastes too
-      if (!L || seen.has(ci) || (f.basicOnly && !L.isBasic) || (!f.anyLand && !anyBasic && !(L.types & f.types))) continue;
+      if (!L || seen.has(ci) || (f.basicOnly && !L.isBasic && !(f.orType && hasType((L.typeLine || '').toLowerCase(), f.orType))) || (!f.anyLand && !anyBasic && !(L.types & f.types))) continue;
       seen.add(ci);
       out.push(k);
     }
@@ -798,7 +800,7 @@ export function simulateChunks(model, opts, from, to) {
             }
             let score = castNow * 100 + gain * 20 + (tapped ? 5 : 0) - (mdfc ? 60 : 0);
             if ((enters.etb === 'fast' || enters.etb === 'fastTwo' || enters.etb === 'earlyTurns' || enters.etb === 'reveal') && !tapped) score += 3; // while they still can
-            if (enters.etb === 'slow' && tapped) score -= 3;
+            if ((enters.etb === 'slow' || enters.etb === 'opponentLands' && fmt.multiplayer) && tapped) score -= 3;
             if (enters.isBasic) score += 1; // keeps duals that care about basics happy later
             if (shock && !tapped) score -= 8;
             // When a tapped land costs nothing this turn, play one that looks at the top of the
@@ -1041,6 +1043,8 @@ export function simulateChunks(model, opts, from, to) {
     }
     if (sp.etbMana) for (const m of sp.etbMana) addFleetingMana(m);
     if (sp.landToken) placeLand(sp.landToken, sp.landToken.mask, !untapAll && sp.landToken.etb === 'tapped');
+    if (sp.manaToken) perms.push({ ...makeRock(sp.manaToken), typeLine: 'artifact — heartwood' });
+    if (sp.empowers && !perms.some((p) => p.typeLine === JACE)) perms.push({ typeLine: JACE, isSource: false });
     if (sp.treasure) makeTreasures(sp.treasure.now);
     for (const t of sp.tokens || NONE) makeTokens(t, t.now);
     if (sp.extraLandNow) extraDrops += sp.extraLandNow;
@@ -1271,7 +1275,7 @@ export function simulateChunks(model, opts, from, to) {
     if (landish[ci]) return needLand(inHand ? -1 : 0) ? 75 : 5;
     if (plan.missing && sp.find && plan.wantedList.some((w) => canFind(sp.find, defs[w]))) return 80;
     if (plan.missing && (d.fromHand || NONE).some((a) => a.find && plan.wantedList.some((w) => canFind(a.find, defs[w])))) return 60;
-    if (sp.mana || sp.ramp || sp.etbMana || sp.imprint || sp.treasure) return manaShort() ? 45 : 8;
+    if (sp.mana || sp.ramp || sp.etbMana || sp.imprint || sp.treasure || sp.manaToken || sp.landToken) return manaShort() ? 45 : 8;
     if (sp.effect) return plan.missing ? 30 + Math.min(12, 2 * (sp.effect.look + sp.effect.draw)) - sp.cmc : 20;
     return 1;
   }
@@ -1473,7 +1477,7 @@ export function simulateChunks(model, opts, from, to) {
           }, true);
         }
       }
-      const lasting = sp.isPermanent && (sp.mana || sp.treasure || sp.landToken || (sp.imprint && imprintable() >= 0));
+      const lasting = sp.isPermanent && (sp.mana || sp.treasure || sp.landToken || sp.manaToken || (sp.imprint && imprintable() >= 0));
       if (lasting && manaNeeded(cost) === 0) consider(95, cost, payKind[ci], cast());
       else if (lasting || sp.ramp || sp.landFromHand) consider(short ? 75 : 6, cost, payKind[ci], cast());
       if (sp.effect && !(topSet && sp.effect.mayShuffle)) consider(missing ? 40 - sp.cmc + Math.min(9, sp.effect.look + sp.effect.draw) : 20 - sp.cmc, cost, payKind[ci], cast());
@@ -1651,6 +1655,7 @@ export function simulateChunks(model, opts, from, to) {
       if (pendingDraw) { drawCards(pendingDraw); pendingDraw = 0; }
       if (!(onPlay && turn === 1)) drawCards(1);
       for (const x of perms) if (x.turnDraw) drawCards(x.turnDraw); // Phyrexian Arena
+      for (const x of perms) if (x.def?.spell?.opponentsDraw) drawCards(x.def.spell.opponentsDraw * (fmt.multiplayer ? 3 : 1)); // The Theorist, Jace Beleren: drawn since our last turn
       if (suspended.length) {
         const now = suspended.filter((x) => x.turn <= turn);
         suspended = suspended.filter((x) => x.turn > turn);
