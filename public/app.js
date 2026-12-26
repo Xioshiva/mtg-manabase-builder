@@ -5,6 +5,7 @@ import { recognizeDeckLink, linkProblem } from './lib/importers.js';
 import { buildModel, runAnalysis, commandersOf, namesToLookUp } from './lib/analysis.js';
 import { createDeckStore } from './lib/deckstore.js';
 import { parseCombos, resolveCombos } from './lib/combo.js';
+import { shareLink, isShareHash, readShareHash } from './lib/sharelink.js';
 import { parseBudget, formatMoney } from './lib/budget.js';
 import { landOptions, landsForColor } from './lib/lands.js';
 import { drawComboBox, MODE_TEXT } from './combo-box.js';
@@ -396,6 +397,7 @@ function flushTyping() {
 }
 
 function saveWorkingDeck() {
+  $('shareBox').hidden = true; // its link is for the deck as it was
   try {
     localStorage.setItem('manabase-deck', $('deck').value);
     localStorage.setItem('manabase-locks', JSON.stringify([...state.locks]));
@@ -647,6 +649,67 @@ $('downloadDeck').addEventListener('click', () => {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 });
 
+// ---- Sharing a deck as a link (see lib/sharelink.js) ----
+
+// A link to the app on your own computer would open nothing for anyone else.
+const SHARE_PAGE = ONLINE ? location.origin + location.pathname : 'https://mtg-manabase-builder.manabase.workers.dev/';
+
+$('shareDeck').addEventListener('click', async () => {
+  flushTyping();
+  if (!state.deck.main.length) { setStatus('Load a deck first, then share it.'); return; }
+  let link;
+  try {
+    link = await shareLink(SHARE_PAGE, { name: $('deckName').value, format: $('format').value, text: $('deck').value, combo: $('combo').value });
+  } catch (err) {
+    setStatus(`Couldn't make a link: ${err.message}`);
+    return;
+  }
+  $('shareBox').hidden = false;
+  $('shareLink').value = link;
+  $('shareLink').select();
+  let copied = false;
+  try { await navigator.clipboard.writeText(link); copied = true; } catch {} // refused, or not on https
+  $('shareStatus').textContent = `${copied ? 'Copied.' : 'Copy this link.'} It opens the deck as it is now, for anyone.`;
+});
+
+// Before a shared deck takes the editor over, a list that isn't among the saved decks joins them.
+// Returns the name it got, or '' if there was nothing to keep.
+function keepOldDeck(next) {
+  const text = $('deck').value;
+  const plain = (t) => formatDecklist(parseDecklist(t));
+  if (!state.deck.main.length || [next, SAMPLE, LIMITED_SAMPLE].some((t) => plain(t) === plain(text))) return '';
+  if (store.list().some((d) => plain(store.get(d.name).text) === plain(text))) return '';
+  let name = 'My last deck';
+  for (let n = 2; store.get(name); n++) name = `My last deck ${n}`;
+  store.save({ name, text, format: $('format').value, locks: [...state.locks], combo: $('combo').value.trim() });
+  return name;
+}
+
+async function openShared() {
+  if (!isShareHash(location.hash)) return;
+  const { hash } = location;
+  // Out of the address at once: a reload should keep the visitor's changes, not undo them.
+  history.replaceState(null, '', location.pathname + location.search);
+  try {
+    const shared = await readShareHash(hash);
+    flushTyping();
+    let kept = '';
+    try { kept = keepOldDeck(shared.text); } catch {
+      if (!confirm('Open the shared deck? It replaces the deck you have here, which this browser has no room to save.')) return;
+    }
+    if (kept) listSaved();
+    if (shared.format) setFormat(shared.format);
+    state.locks.clear();
+    startNewDeck(shared.name);
+    setCombo(shared.combo);
+    setDeckText(shared.text);
+    showView('cards');
+    importStatus(`Opened ${shared.name ? `“${shared.name}”` : 'a deck'} from a link. Click Analyze to test its lands.${kept ? ` The deck you had here is in Saved decks as “${kept}”.` : ''}`);
+  } catch (err) {
+    importStatus(err.message, true);
+  }
+}
+
 // Start where the last visit left off.
 function restore() {
   try {
@@ -667,6 +730,8 @@ function restore() {
 listSaved();
 restore();
 showView(state.deck.main.length ? 'cards' : 'text');
+openShared();
+window.addEventListener('hashchange', openShared); // a link pasted into the address bar of this tab
 
 // The Tune page changes the same deck: pick that up in another tab, and after the Back button.
 const SHARED_KEYS = ['manabase-deck', 'manabase-format', 'manabase-combo', 'manabase-budget'];
