@@ -29,6 +29,8 @@ The strip at the top of both pages is your manabase drawn with its own art: each
 
 ### Put it online
 
+The online version is at https://mtg-manabase-builder.alexi-paulot.workers.dev.
+
 The app also runs on Cloudflare's free plan. Cloudflare only sends the pages and fetches deck links (`worker.js`); the simulations run in the visitor's browser, on their own computer or phone. Saved decks stay in the browser they were saved in, so the online and local versions don't share them.
 
 1. In the [Cloudflare dashboard](https://dash.cloudflare.com/?to=/:account/workers-and-pages), choose Create application, then GitHub, and pick this repository.
@@ -48,7 +50,7 @@ This adds the line `127.0.0.1 manabuilder` to your computer's hosts file, which 
 
 After that, `node server.js` also answers on the standard web port (80), so http://manabuilder opens the app on this computer (restart the server if it was running). Type it with `http://` the first time, because a single word in the address bar searches the web. If another program uses port 80, or the port needs root as it does on Linux, the server says so and the app is at http://manabuilder:5173. Saved decks are kept per address, so decks saved at localhost:5173 don't show up at http://manabuilder. `node scripts/hostname.js remove` takes the name out again.
 
-To load a deck, paste the list (Arena or MTGO export) in the Text tab, or paste a link to a public Moxfield deck or an MTGTop8 deck and click Import. Moxfield currently refuses this app (error 403), so its decks usually have to be pasted: use Export, then Copy for MTGA. The page says so under the Import button and opens the box for it. Neither site lets web pages fetch decks directly, so the local server (or, online, a small Cloudflare function) fetches the deck for the page. That's why you open the app through `node server.js` instead of opening the HTML file. If a site refuses the request, export the list from it and paste it instead.
+To load a deck, paste the list (Arena or MTGO export) in the Text tab, or paste a link to a public Moxfield deck or an MTGTop8 deck and click Import. Moxfield links work in the online version. Moxfield refuses the local one (error 403), so there its decks have to be pasted: use Export, then Copy for MTGA. The local page says so under the Import button and opens the box for it. Neither site lets web pages fetch decks directly, so the local server (or, online, a small Cloudflare function) fetches the deck for the page. That's why you open the app through `node server.js` instead of opening the HTML file. If a site refuses the request, export the list from it and paste it instead.
 
 ### Editing and saving a deck
 
