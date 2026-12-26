@@ -460,6 +460,7 @@ const isPool = () => !!FORMATS[$('format').value].fromPool;
 function setFormat(id) {
   $('format').value = id;
   document.body.classList.toggle('pool', isPool());
+  document.body.classList.toggle('multiplayer', FORMATS[id].multiplayer);
 }
 // Puts back what a change of the main deck took from the pool, or added to it.
 const inPool = (before, after) => (isPool() ? keepPool(before, after, isBasicName) : after);

@@ -71,6 +71,7 @@ async function load() {
   $('format').value = format.id;
   document.body.classList.toggle('pool', isPool());
   document.body.classList.toggle('commander', !!format.commander);
+  document.body.classList.toggle('multiplayer', format.multiplayer);
   $('combo').value = read('manabase-combo', '');
   $('comboBox').open = !!$('combo').value;
   const m = readJson('manabase-budget') ?? {};

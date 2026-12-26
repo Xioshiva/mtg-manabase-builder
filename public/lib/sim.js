@@ -1602,7 +1602,8 @@ export function simulateChunks(model, opts, from, to) {
 
   function playGame(g) {
     batchGames++;
-    const onPlay = mode === 'both' ? g % 2 === 0 : mode === 'play';
+    // In multiplayer you go first in one game of four, whatever `mode` says, and still draw on turn 1.
+    const onPlay = fmt.multiplayer ? g % 4 === 0 : mode === 'both' ? g % 2 === 0 : mode === 'play';
     command = commandList.slice();
     mulligan();
     bf = [];
@@ -1653,7 +1654,7 @@ export function simulateChunks(model, opts, from, to) {
       }
       if (pendingDiscard) { discardRandom(pendingDiscard); pendingDiscard = 0; }
       if (pendingDraw) { drawCards(pendingDraw); pendingDraw = 0; }
-      if (!(onPlay && turn === 1)) drawCards(1);
+      if (!onPlay || turn > 1 || fmt.multiplayer) drawCards(1);
       for (const x of perms) if (x.turnDraw) drawCards(x.turnDraw); // Phyrexian Arena
       for (const x of perms) if (x.def?.spell?.opponentsDraw) drawCards(x.def.spell.opponentsDraw * (fmt.multiplayer ? 3 : 1)); // The Theorist, Jace Beleren: drawn since our last turn
       if (suspended.length) {
