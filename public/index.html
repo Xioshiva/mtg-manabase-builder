@@ -27,10 +27,10 @@
         <div class="import">
           <label for="deckLink">Import a deck</label>
           <div class="row">
-            <input id="deckLink" type="url" autocomplete="off" spellcheck="false" placeholder="MTGTop8 deck link…" aria-describedby="importHelp">
+            <input id="deckLink" type="url" autocomplete="off" spellcheck="false" placeholder="MTGTop8 or Moxfield link…" aria-describedby="importHelp">
             <button id="importLink" class="secondary">Import</button>
           </div>
-          <p id="importHelp" class="hint import-status">Moxfield links are refused by Moxfield. There, use Export, then Copy for MTGA, and paste the list in the Text tab.</p>
+          <p id="importHelp" class="hint import-status" hidden>Moxfield refuses links from the app on your computer. There, use Export, then Copy for MTGA, and paste the list in the Text tab.</p>
           <p id="importStatus" class="hint import-status" role="status"></p>
         </div>
         <div class="saved">
