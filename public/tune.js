@@ -261,7 +261,7 @@ function drawBench() {
   const gap = missing(tuner, counts);
   drawStrip(tuner.cards.map((d, i) => ({ name: d.name, count: d.land ? counts[i] : 0, card: cards.get(cardKey(d.name)) })));
   $('landsTitle').textContent = `${n} lands`;
-  $('sources').innerHTML = `<p class="sources">${check.rows.map((r) => `<span title="${esc(r.why)}">${pips(r.color)} <b class="${r.have >= r.need ? 'ok' : r.have >= r.need - 2 ? 'meh' : 'bad'}">${r.have}</b> of ${r.need} sources</span>`).join('')}<span class="muted">Karsten's formula: ${check.recommended} lands</span></p>
+  $('sources').innerHTML = `<p class="sources">${check.rows.map((r) => `<span title="${esc(r.why)}">${pips(r.color)} <b class="${r.have >= r.need ? 'ok' : r.have >= r.need - 2 ? 'meh' : 'bad'}">${r.have}</b> sources, needs ${r.need}</span>`).join('')}<span class="muted">Karsten's formula: ${check.recommended} lands</span></p>
     ${gap > 0 ? `<p class="meh">${gap} card${gap > 1 ? 's' : ''} short of ${tuner.size}. Until you fill ${gap > 1 ? 'them, those slots are' : 'it, that slot is'} played as a blank two-mana spell.</p>` : gap < 0 ? `<p class="meh">${-gap} card${gap < -1 ? 's' : ''} over ${tuner.size}. Take ${gap < -1 ? 'some' : 'one'} out.</p>` : ''}`;
   drawCost(priceList);
   $('undo').disabled = !undo.length;
@@ -379,7 +379,7 @@ function drawOdds(a, b, isSame) {
   $('peek').hidden = false;
   $('peek').innerHTML = `<b>${pct(a.curve.castOnCurve)}</b> on curve ${isSame ? '' : change(a.curve.castOnCurve, b.curve.castOnCurve, true)}${a.combo ? ` <b>${pct(a.combo.combo.turns.at(-1).win)}</b> combo` : ''}`;
   const old = new Map(b.curve.spells.map((s) => [s.name, s]));
-  $('spellTable').innerHTML = `<div class="table-wrap"><table><tr><th>Spell</th><th class="n">MV</th><th class="n">Castable</th>${isSame ? '' : '<th class="n">Change</th>'}<th class="n">Lands but not colors</th></tr>
+  $('spellTable').innerHTML = `<div class="table-wrap"><table><tr><th>Spell</th><th class="n">Mana value</th><th class="n">Castable</th>${isSame ? '' : '<th class="n">Change</th>'}<th class="n">Lands but not colors</th></tr>
     ${[...a.curve.spells].sort((x, y) => x.cmc - y.cmc || x.name.localeCompare(y.name)).map((s) => `<tr><td>${esc(front(s.name))}</td><td class="n">${s.cmc}</td><td class="n ${s.onCurve >= 0.9 ? 'ok' : s.onCurve >= 0.8 ? 'meh' : 'bad'}">${pct(s.onCurve)}</td>${isSame ? '' : `<td class="n">${old.has(s.name) ? change(s.onCurve, old.get(s.name).onCurve, true) : ''}</td>`}<td class="n">${pct(s.enoughLands * (1 - s.onCurveGivenEnough))}</td></tr>`).join('')}</table></div>`;
 }
 
@@ -403,7 +403,7 @@ function drawVersions() {
       <td class="n">${r ? pct(r.curve.castOnCurve) : '…'}</td>${combo ? `<td class="n">${last ? pct(last.win) : r ? '–' : '…'}</td>` : ''}<td>${extra}</td></tr>`;
   };
   $('versions').innerHTML = `<div class="table-wrap"><table><tr><th>Version</th><th class="n">Lands</th>${isPool() ? '' : '<th class="n">Cost</th>'}<th class="n">On curve</th>${combo ? `<th class="n">Combo by T${s.turns}</th>` : ''}<th></th></tr>
-    ${line('On the bench now', counts, '', 'now')}
+    ${line('The lands shown now', counts, '', 'now')}
     ${versions.map((v) => {
       const c = fromNames(tuner, v.names);
       return line(esc(v.name), c, `<span class="row" data-v="${v.id}"><button class="secondary small" data-do="compare" aria-pressed="${v.id === compareId}">${v.id === compareId ? 'Comparing' : 'Compare'}</button><button class="secondary small" data-do="open"${same(c, counts) ? ' disabled' : ''}>Open</button>${v.id ? `<button class="secondary small" data-do="remove" aria-label="Remove ${esc(v.name)}">Remove</button>` : ''}</span>`);
@@ -566,7 +566,7 @@ $('combo').addEventListener('input', () => {
 
 function listSaved() {
   const decks = store.list();
-  $('savedDecks').innerHTML = `<option value="">${deckText ? 'Open on the Build page' : 'Pick a saved deck'}</option>` + decks.map((d) => `<option>${esc(d.name)}</option>`).join('');
+  $('savedDecks').innerHTML = `<option value="">${deckText ? 'Current deck' : 'Pick a saved deck'}</option>` + decks.map((d) => `<option>${esc(d.name)}</option>`).join('');
   const current = decks.find((d) => { const e = store.get(d.name); return e.text === deckText && deckText; });
   if (current) $('savedDecks').value = current.name;
 }

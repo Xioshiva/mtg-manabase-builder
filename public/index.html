@@ -25,7 +25,10 @@
   </header>
   <main id="main">
     <section class="panel deck">
-      <p id="intro" class="intro" hidden>Load a decklist to get a land count and color split, checked in thousands of simulated games.</p>
+      <div id="intro" hidden>
+        <p class="intro">Find the right lands for your Magic deck, checked in thousands of simulated games.</p>
+        <p>Paste or import your decklist, check the format, then press <b>Analyze</b>. New here? <button id="tryIt" class="quiet inline">Try it with a sample deck</button></p>
+      </div>
       <div class="sources-in">
         <div class="import">
           <label for="deckLink">Import a deck</label>
@@ -105,14 +108,14 @@
           </select>
         </label>
         <label>Land count
-          <input id="landCount" type="number" min="10" max="50" placeholder="Auto">
+          <input id="landCount" type="number" min="10" max="50" placeholder="Same as now">
         </label>
         <label data-not-pool>Land budget
           <span class="money"><input id="budget" type="text" inputmode="decimal" autocomplete="off" placeholder="No limit" aria-describedby="budgetHint">
           <select id="currency" aria-label="Currency"><option value="eur">€</option><option value="usd">$</option></select></span>
         </label>
-        <label class="check wide"><input id="optimize" type="checkbox" checked> Search for a better manabase</label>
-        <label class="check wide"><input id="keepUtility" type="checkbox" checked> Keep surveil lands, lands that make two or more mana and lands that do more than make mana</label>
+        <label class="check wide"><input id="optimize" type="checkbox" checked> Suggest better lands</label>
+        <label class="check wide"><input id="keepUtility" type="checkbox" checked> Keep my special lands: ones that surveil, make two or more mana or have other abilities</label>
         <label class="check wide" data-not-pool><input id="owned" type="checkbox"> I own the lands in my list</label>
       </div>
       <p class="hint budget-hint" data-pool>Limited: your deck and its sideboard are your pool. Suggestions use any number of basics, and only the other lands you opened or drafted.</p>

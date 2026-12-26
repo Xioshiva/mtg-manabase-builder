@@ -50,7 +50,7 @@ function tile(entry, section, sc, locked, missing, pool) {
 function section(title, entries, sectionName, cards, locks, notFound, pool = false) {
   if (!entries.length) return '';
   const n = entries.reduce((a, e) => a + e.count, 0);
-  return `<h3>${esc(title)} <span class="muted">(${n})</span></h3><div class="tiles">${entries
+  return `<h3 data-group="${esc(title)}">${esc(title)} <span class="muted">(${n})</span></h3><div class="tiles">${entries
     .map((e) => {
       const k = cardKey(e.name);
       return tile(e, sectionName, cards.get(k), sectionName === 'main' && locks.has(k), notFound.has(k), pool);
