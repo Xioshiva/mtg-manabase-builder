@@ -57,6 +57,8 @@ To load a deck, paste the list (Arena or MTGO export) in the Text tab, or paste 
 
 MTGGoldfish blocks apps from reading its decks, so its links can't be imported directly. Paste one anyway and the page links to that deck's Arena export and opens the box, so you can copy the list and paste it. Its exports with card versions (`4 Opt <extended> [ELD] (F)`) are read too.
 
+The builder sets the format of an imported or pasted deck by itself and says which one it picked under the Import button. If the link's site states a format the builder has, it uses that. Otherwise 40 to 45 cards is Limited. A deck with a commander (or 98 or more cards with no repeats besides basics) is Commander or Duel Commander, keeping the one already chosen when both fit. Any other deck gets the smallest of Standard, Pioneer and Modern where every card is legal, or the closest one when none fits. Change it in the Format menu if the guess is wrong. The command line version still uses Standard unless the link states a format or you give `--format`.
+
 ### Editing and saving a deck
 
 Once a deck is loaded, the Cards tab shows every card with its picture, grouped by type:
