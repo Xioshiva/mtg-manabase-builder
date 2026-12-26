@@ -6,7 +6,7 @@
 import { score, landsWanted } from './sim.js';
 import { inlineSimulator } from './pool.js';
 import { COLOR_ORDER, COLOR_BITS, popcount } from './mana.js';
-import { landColors } from './cards.js';
+import { landColors, isKeeper } from './cards.js';
 import { keepsFloor } from './recommend.js';
 
 function cloneCards(cards) {
@@ -26,11 +26,45 @@ export function candidateQuality(L, deckMask) {
   return useful * 10 + etb + (L.surveil ? 0.5 : 0) + (L.fetch ? 1 : 0) - drawback;
 }
 
-// Lands the search may add. Not those with a drawback the simulator doesn't play, nor, outside
-// Commander, those that need a commander or the opponent's lands (Command Tower, Exotic Orchard),
-// or that hand your only opponent creatures (Forbidden Orchard).
+// Lands the search may add. Not those with a drawback the simulator doesn't play, those that hand
+// an opponent creatures (Forbidden Orchard), nor, outside Commander, those that need a commander or
+// the opponent's lands (Command Tower, Exotic Orchard).
 export function isOfferable(L, format) {
-  return !L.catch && !((L.identity || L.helpsOpponent) && !format?.commander);
+  return !L.catch && !L.helpsOpponent && !(L.identity && !format?.commander);
+}
+
+// In a deck of single copies, one good dual for another moves the score by a fraction of a point,
+// which isn't worth a new card. The deck's own duals that usually enter untapped are only swapped
+// out for this much.
+export const WORTH_A_CARD = 0.01;
+export function isGoodDual(L, deckColors, format) {
+  if (format.maxCopies !== 1 || !L || L.isBasic || isKeeper(L)) return false;
+  if (['tapped', 'unknown'].includes(L.etb) || (L.etb === 'multiplayer' && !format.multiplayer)) return false;
+  return popcount(landMaskOf(L) & deckColors.reduce((m, c) => m | COLOR_BITS[c], 0)) >= 2;
+}
+
+// Puts the deck's own good duals (`own`: its counts) back into the lands a search found, in place
+// of a land it added, wherever that costs less than WORTH_A_CARD. Resolves to the new counts.
+export async function keepOwnDuals(model, own, found, { deckColors, games, seed = 779, sim, simOpts, floor = null, budget = null }) {
+  const { cards, format } = model;
+  let counts = found.slice();
+  for (;;) {
+    const back = [];
+    cards.forEach((d, i) => {
+      if (counts[i] >= own[i] || !isGoodDual(d.land, deckColors, format)) return;
+      cards.forEach((e, j) => {
+        if (!e.land || counts[j] <= own[j]) return;
+        const c = counts.slice();
+        c[i]++; c[j]--;
+        if (keepsFloor(cards, counts, c, floor) && (!budget || budget.fits(c))) back.push(c);
+      });
+    });
+    if (!back.length) return counts;
+    const [now, ...rs] = await sim.simulateMany(model, [counts, ...back], { ...simOpts, games, seed });
+    const best = rs.map((r, k) => ({ c: back[k], gain: pairedGain(now, r).gain })).sort((a, b) => b.gain - a.gain)[0];
+    if (best.gain <= -WORTH_A_CARD) return counts;
+    counts = best.c;
+  }
 }
 
 // The most promising lands for the deck's colors, best first. `ok(i)` can leave some out.
