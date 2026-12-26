@@ -24,6 +24,8 @@
     <p id="credit" class="credit"></p>
   </header>
   <main id="main">
+    <section id="results" aria-label="Results"></section>
+
     <section class="panel deck">
       <div id="intro" hidden>
         <p class="intro">Find the right lands for your Magic deck, checked in thousands of simulated games.</p>
@@ -39,14 +41,15 @@
           <p id="importHelp" class="hint import-status" hidden>Moxfield refuses links from the app on your computer. There, use Export, then Copy for MTGA, and paste the list in the Text tab.</p>
           <p id="importStatus" class="hint import-status" role="status"></p>
         </div>
-        <div class="saved">
+        <label class="format">Format <select id="format"></select></label>
+        <div class="saved" id="savedBox">
           <label for="savedDecks">Saved decks</label>
           <div class="row">
             <select id="savedDecks"></select>
             <button id="deleteDeck" class="quiet" disabled>Delete</button>
           </div>
         </div>
-        <div class="naming">
+        <div class="naming" id="namingBox">
           <label for="deckName">Save this deck</label>
           <div class="row">
             <input id="deckName" type="text" autocomplete="off" placeholder="Deck name…">
@@ -84,42 +87,44 @@
 
     <aside class="panel rail" aria-label="Analysis settings">
       <div class="controls">
-        <label class="wide">Format
-          <select id="format"></select>
-        </label>
         <label class="wide">What to do
           <select id="mode">
             <option value="analyze">Check and improve my lands</option>
             <option value="build">Build lands from scratch</option>
           </select>
         </label>
-        <label>Play or draw
-          <select id="play">
-            <option value="both">Half each</option>
-            <option value="play">On the play</option>
-            <option value="draw">On the draw</option>
-          </select>
-        </label>
-        <label>Games
-          <select id="games">
-            <option value="2000">2,000 (quick)</option>
-            <option value="10000" selected>10,000</option>
-            <option value="50000">50,000 (precise)</option>
-          </select>
-        </label>
-        <label>Land count
-          <input id="landCount" type="number" min="10" max="50" placeholder="Same as now">
-        </label>
-        <label data-not-pool>Land budget
-          <span class="money"><input id="budget" type="text" inputmode="decimal" autocomplete="off" placeholder="No limit" aria-describedby="budgetHint">
-          <select id="currency" aria-label="Currency"><option value="eur">€</option><option value="usd">$</option></select></span>
-        </label>
-        <label class="check wide"><input id="optimize" type="checkbox" checked> Suggest better lands</label>
-        <label class="check wide"><input id="keepUtility" type="checkbox" checked> Keep my special lands: ones that surveil, make two or more mana or have other abilities</label>
-        <label class="check wide" data-not-pool><input id="owned" type="checkbox"> I own the lands in my list</label>
       </div>
-      <p class="hint budget-hint" data-pool>Limited: your deck and its sideboard are your pool. Suggestions use any number of basics, and only the other lands you opened or drafted.</p>
-      <p id="budgetHint" class="hint budget-hint" data-not-pool>The budget covers the whole suggested manabase, or only new lands if you own yours. Prices are Scryfall's cheapest printings; basics are free.</p>
+      <details id="moreOptions" class="combo options">
+        <summary>More options <span class="hint">budget, land count…</span></summary>
+        <div class="controls">
+          <label>Play or draw
+            <select id="play">
+              <option value="both">Half each</option>
+              <option value="play">On the play</option>
+              <option value="draw">On the draw</option>
+            </select>
+          </label>
+          <label>Games
+            <select id="games">
+              <option value="2000">2,000 (quick)</option>
+              <option value="10000" selected>10,000</option>
+              <option value="50000">50,000 (precise)</option>
+            </select>
+          </label>
+          <label>Land count
+            <input id="landCount" type="number" min="10" max="50" placeholder="Same as now">
+          </label>
+          <label data-not-pool>Land budget
+            <span class="money"><input id="budget" type="text" inputmode="decimal" autocomplete="off" placeholder="No limit" aria-describedby="budgetHint">
+            <select id="currency" aria-label="Currency"><option value="eur">€</option><option value="usd">$</option></select></span>
+          </label>
+          <label class="check wide"><input id="optimize" type="checkbox" checked> Suggest better lands</label>
+          <label class="check wide"><input id="keepUtility" type="checkbox" checked> Keep my special lands: ones that surveil, make two or more mana or have other abilities</label>
+          <label class="check wide" data-not-pool><input id="owned" type="checkbox"> I own the lands in my list</label>
+        </div>
+        <p class="hint budget-hint" data-pool>Limited: your deck and its sideboard are your pool. Suggestions use any number of basics, and only the other lands you opened or drafted.</p>
+        <p id="budgetHint" class="hint budget-hint" data-not-pool>The budget covers the whole suggested manabase, or only new lands if you own yours. Prices are Scryfall's cheapest printings; basics are free.</p>
+      </details>
       <details id="comboBox" class="combo">
         <summary>Combo <span class="hint">how often it's done by each turn</span></summary>
         <div id="comboBuild" class="combo-build"></div>
@@ -146,8 +151,6 @@
         <a class="tune-link" href="tune.html">Tune by hand</a>
       </div>
     </aside>
-
-    <section id="results" aria-label="Results"></section>
   </main>
   <footer>Card data, images and mana symbols from <a href="https://scryfall.com" target="_blank" rel="noopener">Scryfall</a>. Mana symbols are © Wizards of the Coast, which this site isn't affiliated with.</footer>
   <script type="module" src="app.js"></script>
