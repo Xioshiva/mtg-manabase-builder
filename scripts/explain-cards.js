@@ -16,7 +16,7 @@ const condText = (c) => c.fresh ? 'the turn it enters' : c.mirror ? 'if your oth
   : c.tapOne ? `by tapping another ${c.tapOne.join(' or ')}` : c.basicOrFresh ? 'the turn it enters or with a basic' : c.artifacts ? `with ${c.artifacts} artifacts in play`
   : c.perm ? `once you control a ${c.perm.join(' or ')}` : c.source ? `with another source of ${colors(c.source)} in play` : `with ${colors(c.types)}-type land in play`;
 
-const rampText = (r) => `${r.count} ${r.anyLand ? 'land' : r.basicOnly ? 'basic land' : `${colors(r.types)} land`}${r.count > 1 ? 's' : ''}${r.tapped ? ' tapped' : ''}${r.toHand ? `, ${r.toHand} to hand` : ''}`;
+const rampText = (r) => `${r.count} ${r.anyLand ? 'land' : r.basicOnly ? `basic land${r.orType ? ` or ${r.orType}` : ''}` : `${colors(r.types)} land`}${r.count > 1 ? 's' : ''}${r.tapped ? ' tapped' : ''}${r.toHand ? `, ${r.toHand} to hand` : ''}`;
 
 function landReading(L) {
   const parts = [`makes ${colors(L.mask)} freely${L.identity ? " (only the commander's colors)" : ''}`];
@@ -53,6 +53,10 @@ for (const sc of JSON.parse(readFileSync(file, 'utf8'))) {
     for (const r of sp.reduces) reading.push(`MAKES CHEAPER: ${r.kind ?? 'all'} spells by {${r.amount}}`);
     if (sp.search) reading.push(`WITH ${costText(sp.search.cost)}: ${rampText(sp.search.ramp)}`);
     for (const t of sp.tokens || []) reading.push(`TOKENS: ${t.typeLine}, ${t.now} now${t.upkeep ? `, ${t.upkeep} each upkeep` : ''}`);
+    if (sp.opponentsDraw) reading.push(`DRAWS ${sp.opponentsDraw} ON EACH OPPONENT'S TURN`);
+    if (sp.manaToken) reading.push(`MANA TOKEN: ${colors(sp.manaToken)}`);
+    if (sp.landToken) reading.push(`LAND TOKEN: ${landReading(sp.landToken)}`);
+    if (sp.empowers) reading.push('MAKES A JACE');
     if (sp.turnDraw) reading.push(`DRAWS ${sp.turnDraw} EACH TURN`);
     if (sp.extraLandNow) reading.push(`EXTRA LAND DROPS THIS TURN: ${sp.extraLandNow}`);
     if (sp.untapsLands) reading.push(`UNTAPS ${sp.untapsLands} LANDS`);
