@@ -7,6 +7,7 @@ import { deckStats, recommendLandCount, sourcesNeeded, countSources, splitBasics
 import { optimizeLands, landCountSweep, pickCandidates, pickOnBudget, isOfferable, pairedGain, keepOwnDuals } from './optimize.js';
 import { createBudget, fillWithin, cutToFit, priceOf, formatMoney } from './budget.js';
 import { cardKey } from './decklist.js';
+import { commanderOdds } from './commander.js';
 import { parseCombos, resolveCombos } from './combo.js';
 import { copyLimit } from './formats.js';
 import { playDrawReport } from './playdraw.js';
@@ -385,6 +386,14 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
       }
     }
     if (comboOpts) suggested.combo = (forCombo ? checked : await check(comboOpts))[pick].combo;
+  }
+
+  // How soon the commander comes down, with your lands and with the suggested ones.
+  if (format.commander && (current || suggested)) {
+    onProgress({ stage: 'Casting your commander' });
+    const shown = [current && [current, ownCounts], suggested && [suggested, countsOf(cards)]].filter(Boolean);
+    const odds = await commanderOdds({ cards: userCards, format }, shown.map(([, counts]) => counts), { games: Math.max(games, 4000), play }, sim);
+    shown.forEach(([side], k) => { side.commanders = odds?.[k] ?? null; });
   }
 
   // What the deck's own lands are worth, owned or not. Lands without a price add nothing.

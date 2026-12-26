@@ -7,6 +7,7 @@ import { fillerSpell, isOfferable, isGoodDual, WORTH_A_CARD, pairedGain, pickCan
 import { createBudget, priceOf } from './budget.js';
 import { deckSlots, landsWanted, score } from './sim.js';
 import { parseCombos, resolveCombos } from './combo.js';
+import { commanderOdds } from './commander.js';
 import { isKeeper } from './cards.js';
 import { cardKey, changeCount, keepPool } from './decklist.js';
 import { copyLimit } from './formats.js';
@@ -93,16 +94,17 @@ export function readCombo(tuner, counts, text) {
   return resolveCombos(parseCombos(text), withCounts(tuner, counts));
 }
 
-// Plays one version: { curve, combo }, where combo is null without one (or when this version
-// can't complete it).
+// Plays one version: { curve, combo, commanders }, where combo is null without one (or when this
+// version can't complete it), and commanders (see commander.js) without a commander.
 export async function playVersion(tuner, counts, { games = 10000, play = 'both', combo = '', turns = 8 } = {}, sim) {
   const played = [playedCounts(tuner, counts)];
   const read = readCombo(tuner, counts, combo);
-  const [curve, forCombo] = await Promise.all([
+  const [curve, forCombo, commanders] = await Promise.all([
     sim.simulateMany(tuner.model, played, { games, play, wantLands: tuner.wantLands }),
     read?.lines.length ? sim.simulateMany(tuner.model, played, { games, play, turns, combo: { lines: read.lines } }) : null,
+    commanderOdds(tuner.model, played, { games, play, wantLands: tuner.wantLands }, sim),
   ]);
-  return { curve: curve[0], combo: forCombo ? forCombo[0] : null };
+  return { curve: curve[0], combo: forCombo ? forCombo[0] : null, commanders: commanders ? commanders[0] : null };
 }
 
 // 'better', 'worse' or 'close': whether b clearly beats a on the games they both played.
