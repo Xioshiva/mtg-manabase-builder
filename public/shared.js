@@ -12,17 +12,16 @@ const CACHE_KEY = 'manabase-card-cache-v4'; // v4 keeps the artist
 try { for (const v of [1, 2, 3]) localStorage.removeItem(`manabase-card-cache-v${v}`); } catch {}
 export const SAMPLE = `Deck
 4 Opt
-4 Consider
-2 Sleight of Hand
+4 Sleight of Hand
 2 Stock Up
 2 Quick Study
-4 Cloudkin Seer
+4 Seasoned Cryomancer
 4 Shock
+2 Burst Lightning
 4 Lightning Strike
 4 Slickshot Show-Off
-2 Glorybringer
-2 Izzet Charm
-2 Sink into Stupor
+4 Prismari Charm
+2 Ral, Crackling Wit
 8 Island
 6 Mountain
 4 Spirebluff Canal
