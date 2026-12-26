@@ -1,6 +1,6 @@
 # Manabase Builder
 
-Paste a Magic: The Gathering decklist, or a Moxfield or MTGTop8 deck link, and the builder does nine things:
+Paste a Magic: The Gathering decklist, or a Moxfield or MTGTop8 deck link, and the builder does ten things:
 
 1. **Recommends a land count** with Frank Karsten's formula, which uses average mana value, cheap card draw and spell/land double-faced cards.
 2. **Estimates the colored sources you need** in each color so every spell is castable on curve 90% of the time.
@@ -11,6 +11,7 @@ Paste a Magic: The Gathering decklist, or a Moxfield or MTGTop8 deck link, and t
 7. **Builds on a budget**. Set the most your lands may cost, in euros or dollars, and it finds the best manabase that fits.
 8. **Lets you tune by hand**. On the Tune page you add and remove lands and see the odds, the combo and the price change at once.
 9. **Compares the play and the draw**, and says for each whether you can cut a land, and which one (not for Commander and Duel Commander).
+10. **Shows when your commander comes down**. In Commander and Duel Commander, you get the odds of casting it by each turn up to turn 10.
 
 Standard, Pioneer, Modern, Duel Commander, Commander and Limited (draft and sealed) are supported (see `public/lib/formats.js`).
 
@@ -178,6 +179,7 @@ node scripts/explain-cards.js                  # each card's rules text next to 
 - **Mana spent by turn 7**: the total mana the bot actually used. Missed land drops, tapped lands and flood all lower it.
 - **Flooded**: games where you drew at least four more lands than the deck needs by turn 7.
 - **Life paid**: life spent on shocklands played untapped, fetching, lands that cost life for colored mana (painlands, Starting Town), and lands that cost life on every tap (City of Brass, Mana Confluence, Ancient Tomb).
+- **Casting your commander** (Commander and Duel Commander): how often you have had the mana and colors to cast it by each turn, up to turn 10. It counts from the first turn the mana was there, even if the bot had something else to cast. The bot plays its usual game and doesn't rush ramp to get there, and commander tax isn't counted, since this is the first cast. Partners get a table each.
 
 ### Cutting a land
 
@@ -310,11 +312,13 @@ public/lib/analysis.js   puts it all together
 public/lib/formats.js    format rules (add new formats here)
 public/lib/tune.js       versions of a deck, their cost, and the best single swaps
 public/lib/playdraw.js   on the play against on the draw, and which land to cut
+public/lib/commander.js  how often the commander can be cast by each turn
 public/app.js            the Build page
 public/tune.js           the Tune page (tune.html)
 public/play-draw.js      draws the play or draw section on both pages
 public/shared.js         card data, prices and simulation threads for both pages
 public/editor.js         the card view of the deck (+/−, locks)
+public/commander-odds.js the odds of casting the commander by turn, on both pages
 public/combo-box.js      picking a combo from the deck's cards, on both pages
 public/visits.js         counts visits to the online version (Cloudflare Web Analytics)
 public/sim-worker.js     one simulation thread for the web page

@@ -12,6 +12,7 @@ import { landOptions, landsForColor } from './lib/lands.js';
 import { drawComboBox, MODE_TEXT } from './combo-box.js';
 import { renderEditor, bindEditor, isLandCard } from './editor.js';
 import { SAMPLE, LIMITED_SAMPLE, getCards, cachedCards, notOnScryfall, deckColorsOf, legalLands, pricedLands, pct, esc, pips, THREADS, startPool, drawStrip, onPictures } from './shared.js';
+import { commanderTables } from './commander-odds.js';
 import { playDrawTable, cutCards } from './play-draw.js';
 
 const $ = (id) => document.getElementById(id);
@@ -131,6 +132,14 @@ function shortHints(r) {
   return lines.length ? `<h3>Dual lands that would help</h3><ul class="notes">${lines.join('')}</ul><p class="muted">All legal in ${esc(r.format)}. Add them by name, above your cards.</p>` : '';
 }
 
+// The odds of casting the commander by each turn, in the Commander formats.
+function commanderSection(r, cur, sug) {
+  const now = (sug || cur)?.commanders;
+  if (!now) return '';
+  return `<section class="panel" id="r-commander" data-nav="Commander"><h2>Casting your commander</h2>
+    ${commanderTables(now, sug && cur ? cur.commanders : null, { title: sug ? 'Suggested' : 'Castable', onlyOne: r.format === FORMATS.duel.name })}</section>`;
+}
+
 // What the simulator understood of the typed combos.
 function comboPieces(pieces) {
   return pieces.map((c) => c.pieces.map((p) => `<b>${p.names.map(esc).join(' or ')}</b> (${MODE_TEXT[p.mode]})`).join(' + ')).join('<br>');
@@ -218,6 +227,7 @@ function render(r) {
   </section>`);
 
   html.push(budgetSection(r, cur, sug));
+  html.push(commanderSection(r, cur, sug));
   html.push(comboSection(r, cur, sug));
 
   const spellsCur = cur ? new Map(cur.sim.spells.map((s) => [s.name, s])) : new Map();

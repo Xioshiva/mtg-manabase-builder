@@ -103,6 +103,7 @@ const show = (title, x) => {
   const pm = (x) => `±${(x * 100).toFixed(1)}`;
   console.log(`  castable on curve ${pct(s.castOnCurve)} ${pm(s.castOnCurveMoe)} · colors OK given lands ${pct(s.colorConsistency)} ${pm(s.colorConsistencyMoe)} · 4th land T4 ${pct(s.turns[3].hitLandDrop)} ${pm(s.turns[3].hitLandDropMoe)}`);
   console.log(`  mana by T7 ${s.manaSpent.toFixed(1)} ±${s.manaSpentMoe.toFixed(1)} · mulligan ${pct(s.mulliganRate)} · flood ${pct(s.floodRate)} · life paid per game ${s.lifePaidPerGame.toFixed(1)}`);
+  for (const c of x.commanders ?? []) console.log(`  ${c.name} castable by turn: ` + c.turns.map((t) => `T${t.turn} ${(t.cast * 100).toFixed(1)}%`).join(' · '));
   if (x.combo) {
     console.log('  combo by turn: ' + x.combo.turns.map((t) => `T${t.turn} ${(t.win * 100).toFixed(1)}%`).join(' · '));
     console.log('  pieces found:  ' + x.combo.turns.map((t) => `T${t.turn} ${(t.have * 100).toFixed(1)}%`).join(' · '));

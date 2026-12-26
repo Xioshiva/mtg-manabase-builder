@@ -89,12 +89,15 @@ function setup(model, opts) {
 const SCALAR_STATS = ['mulligans', 'cardsKept', 'drawSpellsCast', 'extraCards', 'flood', 'floodCheck', 'mdfcAsLand', 'life', 'spentSq'];
 const TURN_STATS = ['hitDrop', 'lands', 'spent', 'comboWin', 'comboHave'];
 const CARD_STATS = ['inHand', 'onCurve', 'enough', 'onCurveGivenEnough'];
+// firstCast[card * (turns + 1) + turn]: games where a commander could first be cast that turn.
+const COUNTS = [...TURN_STATS, ...CARD_STATS, 'firstCast'];
 
 function emptyStats(turns, nCards) {
   const st = { comboLines: {} };
   for (const k of SCALAR_STATS) st[k] = 0;
   for (const k of TURN_STATS) st[k] = new Float64Array(turns + 1);
   for (const k of CARD_STATS) st[k] = new Float64Array(nCards);
+  st.firstCast = new Float64Array(nCards * (turns + 1));
   return st;
 }
 
@@ -115,6 +118,11 @@ export function simulateChunks(model, opts, from, to) {
   const deckList = model.slots ?? deckSlots(defs);
   const commandList = [];
   defs.forEach((d, i) => { for (let k = 0; k < Math.min(d.commander || 0, d.count); k++) commandList.push(i); });
+  // opts.commanders: only measure when each commander can first be cast (see commander.js). The bot
+  // plays as usual, and a game ends once that is known, so the other results mean nothing.
+  const watched = opts.commanders ? castableCommanders(defs) : [];
+  const couldCast = new Uint8Array(defs.length);
+  const markCastable = (ci) => { if (!couldCast[ci]) { couldCast[ci] = 1; st.firstCast[ci * (turns + 1) + turn]++; } };
   const landish = defs.map((d) => !!(d.land || d.mdfcLand));
   // What a hand counts as lands when deciding to keep it: Commander decks also count cheap
   // rocks and dorks that keep making mana (Sol Ring, Arcane Signet, Llanowar Elves), not
@@ -1001,6 +1009,7 @@ export function simulateChunks(model, opts, from, to) {
     else if (fromHand) hand.splice(pick, 1);
     else if (fmt.oneCommanderCast && d.commander) command = command.filter((c) => !defs[c].commander); // Duel Commander: one commander from the command zone per game
     else command.splice(pick - hand.length, 1);
+    if (watched.includes(ci)) markCastable(ci); // with mana made earlier this turn, such as from a rock
     if (sp.discardLand) {
       // Mox Diamond: discard the land in hand we'd miss least.
       let worst = -1, low = Infinity;
@@ -1617,6 +1626,7 @@ export function simulateChunks(model, opts, from, to) {
     suspended = [];
     warped = [];
     seenTurn.fill(0);
+    couldCast.fill(0);
     turn = 1;
     // Gemstone Caverns: on the draw it starts in play and makes any color, for a card from hand.
     const cavern = onPlay ? -1 : hand.findIndex((ci) => defs[ci].land?.openingHand);
@@ -1691,6 +1701,14 @@ export function simulateChunks(model, opts, from, to) {
       // For each spell in hand whose mana value equals this turn: could we cast it now
       // with what's in play (ignoring mana already spent on cantrips this turn)?
       const allBy = {};
+      // Commanders: castable with all the mana in play, whether or not the bot already cast one
+      // or would rather cast something else.
+      for (const ci of watched) {
+        if (couldCast[ci]) continue;
+        const kind = payKind[ci];
+        const all = allBy[kind] || (allBy[kind] = sourcesFor(kind, true).masks);
+        if (payCost(all, effectiveCost(defs[ci], -1)) !== null) markCastable(ci);
+      }
       const castable = command.length ? hand.concat(command) : hand;
       for (let i = 0; i < castable.length; i++) {
         const ci = castable[i];
@@ -1718,6 +1736,7 @@ export function simulateChunks(model, opts, from, to) {
       endTurn();
       spentTotal += spent;
       st.spent[turn] += spentTotal;
+      if (watched.length && watched.every((ci) => couldCast[ci])) return;
       // opts.floodCheck = { turn, lands }: a second flood measure, lands in play + in hand
       // at the end of that turn (mana creatures and rocks don't count).
       if (fc && turn === fc.turn && bf.length + landsInHand() >= fc.lands) st.floodCheck++;
@@ -1745,12 +1764,32 @@ export function finishSimulation(model, opts, parts) {
   for (const p of parts) {
     for (const k of SCALAR_STATS) st[k] += p.st[k];
     for (const [k, n] of Object.entries(p.st.comboLines)) st.comboLines[k] = (st.comboLines[k] || 0) + n;
-    for (const k of [...TURN_STATS, ...CARD_STATS]) for (let i = 0; i < st[k].length; i++) st[k][i] += p.st[k][i];
+    for (const k of COUNTS) for (let i = 0; i < st[k].length; i++) st[k][i] += p.st[k][i];
     batches.push(...p.batches);
   }
   const result = summarize({ ...st, games, turns, batches }, defs, tracked, { wantLands, floodAt }, curveTurn);
   if (opts.combo) result.combo = comboSummary(st, games, turns, batches);
+  if (opts.commanders) result.commanders = commanderSummary(st, defs, games, turns);
   return result;
+}
+
+// The commanders that can be cast at all, as card indexes.
+export function castableCommanders(defs) {
+  return defs.map((d, i) => i).filter((i) => defs[i].commander && defs[i].count > 0 && defs[i].spell && !defs[i].spell.noCost);
+}
+
+// For each commander, by turn: the chance it could have been cast by then.
+function commanderSummary(st, defs, games, turns) {
+  return castableCommanders(defs).map((ci) => {
+    let n = 0;
+    const rows = [];
+    for (let t = 1; t <= turns; t++) {
+      n += st.firstCast[ci * (turns + 1) + t];
+      rows.push({ turn: t, cast: n / games, moe: moe(n / games, games) });
+    }
+    const sp = defs[ci].spell;
+    return { name: defs[ci].name, cmc: sp.cmc, hasX: !!sp.cost.x, costReduction: !!sp.costReduction && !sp.domain, turns: rows };
+  });
 }
 
 // By turn: win, the chance the combo has been completed by then, and have, the chance all its
