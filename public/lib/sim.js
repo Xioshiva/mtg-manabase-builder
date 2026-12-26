@@ -1574,7 +1574,8 @@ export function simulateChunks(model, opts, from, to) {
     const d = (a, b) => tracked.map((i) => a[i] - b[i]);
     const b = weighted(defs, tracked, d(st.inHand, snap.inHand), d(st.onCurve, snap.onCurve), d(st.enough, snap.enough), d(st.onCurveGivenEnough, snap.given));
     // The score() of this batch alone, for telling a real difference between two decks from noise.
-    b.score = b.castOnCurve + 0.004 * (st.spent[turns] - snap.spent) / batchGames - 0.003 * (st.life - snap.life) / batchGames;
+    b.mana = (st.spent[turns] - snap.spent) / batchGames;
+    b.score = b.castOnCurve + 0.004 * b.mana - 0.003 * (st.life - snap.life) / batchGames;
     if (combo) {
       let w = 0;
       for (let t = 1; t <= turns; t++) { w += st.comboWin[t] - snap.win[t]; snap.win[t] = st.comboWin[t]; }
@@ -1839,6 +1840,7 @@ function summarize(st, defs, tracked, extra, curveTurn) {
   return {
     games: g,
     batchScores: st.batches.map((b) => b.score),
+    batchMana: st.batches.map((b) => b.mana),
     turns: turnRows,
     spells,
     mulliganRate: mull,

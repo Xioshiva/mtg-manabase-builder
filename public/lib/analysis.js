@@ -8,6 +8,7 @@ import { optimizeLands, landCountSweep, pickCandidates, pickOnBudget, isOfferabl
 import { createBudget, fillWithin, cutToFit, priceOf, formatMoney } from './budget.js';
 import { cardKey } from './decklist.js';
 import { parseCombos, resolveCombos } from './combo.js';
+import { playDrawReport } from './playdraw.js';
 
 // The deck's commanders: its Commander section or, in a commander format, a sideboard of one
 // or two cards (MTGO exports, MTGTop8's included, list the commander as the sideboard).
@@ -346,6 +347,12 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
   onProgress({ stage: 'Comparing land counts' });
   const sweep = await landCountSweep({ cards, format }, [-2, -1, 0, 1, 2], { games: Math.min(games, 3000), sim, simOpts: curveOpts, comboOpts });
 
+  // On the play against on the draw, whatever `play` says, and whether a land can go in each.
+  const playDraw = await playDrawReport({ cards, format }, {
+    games: Math.max(games, 4000), comboOpts, stays: (i) => !!cards[i].locked,
+    onProgress: (stage) => onProgress({ stage }),
+  }, sim);
+
   return {
     format: format.name,
     colors,
@@ -359,6 +366,7 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
     current,
     suggested,
     sweep,
+    playDraw,
     budget: budgetOpts ? { limit: budgetOpts.limit, currency: budgetOpts.currency ?? 'eur', owned: !!owned, currentCost: current ? costOf(ownCounts) : 0, currentUnpriced: cards.filter((d, i) => d.land && ownCounts[i] && priceOf(d, budgetOpts.prices) === null).map((d) => d.name) } : null,
     combo: comboRead ? { pieces: comboRead.pieces, problems: comboRead.problems, turns: comboOpts?.turns, optimized: forCombo && optimize } : null,
   };
