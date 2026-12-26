@@ -82,6 +82,8 @@ test('swap suggestions fix an off-color manabase and never break the budget', as
   const bad = change(t, t.start, { Island: -8, Mountain: 8 });
   const swaps = await suggestSwaps(t, bad, { games: 2000, quickGames: 200 }, inlineSimulator);
   assert.ok(swaps[0].clear && swaps[0].gain > 0);
+  assert.ok(swaps[0].helps.by >= 0.01, 'names the spell it helps');
+  assert.ok(swaps.every((s) => !s.hurts || s.hurts.by <= -0.01));
   assert.ok(sourceCheck(t, change(t, bad, { [t.cards[swaps[0].from].name]: -1, [t.cards[swaps[0].to].name]: 1 })).rows[0].have > sourceCheck(t, bad).rows[0].have);
 
   const held = await suggestSwaps(t, bad, { games: 400, quickGames: 200, locked: new Set(['mountain']) }, inlineSimulator);
