@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { landOptions, landsForColor } from '../public/lib/lands.js';
-import { trimCard, cardImage } from '../public/lib/scryfall.js';
+import { trimCard, cardImage, fetchOriginals } from '../public/lib/scryfall.js';
 import { raw as toyCards } from './helpers.js';
 
 const real = JSON.parse(readFileSync(new URL('./fixtures/real/cards.json', import.meta.url), 'utf8'));
@@ -158,4 +158,25 @@ test('cardImage is null for a card without images', () => {
   assert.equal(cardImage(realLands[0]), null, 'the real fixture has no images');
   assert.equal(cardImage(null), null);
   assert.equal(cardImage(undefined), null);
+});
+
+test('fetchOriginals takes the first paper printing, by full name only', async () => {
+  let asked = '';
+  const card = (name, src) => ({ name, artist: 'Someone', image_uris: { normal: src } });
+  const fetchImpl = async (url) => {
+    asked = decodeURIComponent(url);
+    return { ok: true, status: 200, json: async () => ({ data: [
+      card('Lightning Bolt', 'alpha'),
+      // Matches the search by its back face, but it is a different card.
+      { name: 'Emeritus of Conflict // Lightning Bolt', card_faces: [{ name: 'Emeritus of Conflict', image_uris: { normal: 'other' } }, { name: 'Lightning Bolt' }] },
+      { ...dfc, artist: 'Someone Else' },
+    ] }) };
+  };
+  const got = await fetchOriginals(['Lightning Bolt', dfc.name, 'Only Borderless'], { fetchImpl });
+  assert.match(asked, /prefer:oldest game:paper is:default/);
+  assert.deepEqual(got, {
+    'lightning bolt': { src: 'alpha', artist: 'Someone' },
+    'fable of the mirror-breaker // reflection of kiki-jiki': { src: dfc.card_faces[0].image_uris.normal, artist: 'Someone Else' },
+    'only borderless': null,
+  });
 });

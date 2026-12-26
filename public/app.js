@@ -8,7 +8,7 @@ import { parseCombos, resolveCombos } from './lib/combo.js';
 import { parseBudget, formatMoney } from './lib/budget.js';
 import { landOptions, landsForColor } from './lib/lands.js';
 import { renderEditor, bindEditor, isLandCard } from './editor.js';
-import { SAMPLE, getCards, cachedCards, notOnScryfall, deckColorsOf, legalLands, pricedLands, pct, esc, pips, THREADS, startPool, drawStrip } from './shared.js';
+import { SAMPLE, getCards, cachedCards, notOnScryfall, deckColorsOf, legalLands, pricedLands, pct, esc, pips, THREADS, startPool, drawStrip, onPictures } from './shared.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -443,7 +443,9 @@ function drawEditor() {
   });
 }
 
-// Fetches card data (and images) for anything new, then the legal duals for the deck's colors.
+onPictures(drawEditor);
+
+// Fetches card data for anything new, then the legal duals for the deck's colors.
 // Locks stay set when a land leaves the deck, so taking the last copy out and putting
 // it back keeps the lock; only locked lands still in the main deck are used.
 async function refresh() {
