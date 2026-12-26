@@ -52,9 +52,11 @@ export function sourcesNeeded(format, landCount, cards, target = 0.9) {
   const library = (format.librarySize ?? format.deckSize) - Math.max(0, commanders - 1);
   for (const d of cards) {
     if (!d.count || !d.spell || d.filler) continue;
-    const turn = Math.min(7, Math.max(1, Math.round(d.spell.cmc)));
+    // A card played for a cheaper cost first (warp, evoke) needs that cost's colors early.
+    const { altCost } = d.spell;
+    const turn = Math.min(7, Math.max(1, Math.round(altCost ? d.spell.curveTurn : d.spell.cmc)));
     for (const c of COLOR_ORDER) {
-      const k = d.spell.cost.pips.filter((p) => p === COLOR_BITS[c]).length;
+      const k = (altCost?.cost ?? d.spell.cost).pips.filter((p) => p === COLOR_BITS[c]).length;
       if (!k) continue;
       const seen = format.handSize + turn - 1;
       let s = k;

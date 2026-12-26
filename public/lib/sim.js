@@ -4,7 +4,7 @@
 // could be cast on curve, and how much mana actually got used.
 import { makeRng, shuffle } from './rng.js';
 import { payCost, popcount, COLOR_ORDER, COLOR_BITS, ANY_COLOR } from './mana.js';
-import { canFind, hasType } from './cards.js';
+import { canFind, fitsKind, hasType } from './cards.js';
 import { payAll } from './combo.js';
 
 // A Treasure token: one mana of any color, used up when tapped.
@@ -77,10 +77,7 @@ function setup(model, opts) {
   const games = opts.games ?? 4000;
   const defs = model.cards;
   const tracked = [];
-  // With opts.manaSinks, X spells that put X counters are never cast for X = 0, so their
-  // curve turn is one later.
-  const sinks = !!opts.manaSinks;
-  const curveTurn = (d) => (d.spell.curveTurn ?? d.spell.cmc) + (sinks && d.spell.xSink ? 1 : 0);
+  const curveTurn = (d) => d.spell.curveTurn ?? d.spell.cmc;
   defs.forEach((d, i) => { if (d.count > 0 && d.spell && !d.filler && curveTurn(d) >= 1 && curveTurn(d) <= turns) tracked.push(i); });
   let maxCmc = 0;
   for (const d of defs) if (d.count && d.spell && !d.filler) maxCmc = Math.max(maxCmc, d.spell.cmc);
@@ -121,7 +118,7 @@ export function simulateChunks(model, opts, from, to) {
   // What a hand counts as lands when deciding to keep it: Commander decks also count cheap
   // rocks and dorks that keep making mana (Sol Ring, Arcane Signet, Llanowar Elves), not
   // one-use ones (Lotus Petal, Mana Vault) or Mox Diamond, which costs a land.
-  const rock = (d) => { const m = d.spell?.mana; return !!m && d.spell.cmc <= 2 && !!(m.mask || m.restricted.some((r) => r.kind === null)) && !m.oneShot && !m.noUntap && !d.spell.discardLand; };
+  const rock = (d) => { const m = d.spell?.mana; return !!m && d.spell.cmc <= 2 && !!(m.mask || m.restricted.some((r) => r.kind === null) || m.cond.some((c) => c.mirror || c.untap)) && !m.oneShot && !m.noUntap && !d.spell.discardLand; };
   const keepish = defs.map((d, i) => landish[i] || (!!fmt.keepCountsRocks && rock(d)));
 
   // opts.keepRule 'strict' (opt-in): a stricter keep rule for fast decks. 7 and 6 cards keep
@@ -130,7 +127,7 @@ export function simulateChunks(model, opts, from, to) {
   const keepRule = opts.keepRule ?? null;
   const fc = opts.floodCheck ?? null;
   // opts.manaSinks (opt-in): spend spare mana the way some cards allow. X spells that put X
-  // +1/+1 counters are cast with X of at least 1 and take all the mana left, Offspring is paid
+  // +1/+1 counters take all the mana left, Offspring is paid
   // when the mana is there, flashback spells are cast again from the graveyard, Mutagen tokens
   // are used for {1}, and "search for cards with mana value N or less" finds those cards.
   const sinks = !!opts.manaSinks;
@@ -152,7 +149,7 @@ export function simulateChunks(model, opts, from, to) {
       if (!sp || landish[ci]) continue;
       const c = sp.cost;
       const pips = [...c.pips, ...c.twobrid];
-      if (c.generic + (sinks && sp.xSink ? 1 : 0) + pips.length > avail || pips.length > masks.length) continue;
+      if (c.generic + (c.x || 0) + pips.length > avail || pips.length > masks.length) continue;
       if (pips.length === 0) return true;
       if (pips.length === 1 && masks.some((m) => m & pips[0])) return true;
       if (pips.length === 2 && masks.some((a, i) => (a & pips[0]) && masks.some((b, j) => j !== i && (b & pips[1])))) return true;
@@ -178,10 +175,20 @@ export function simulateChunks(model, opts, from, to) {
   // Pieces that some way of winning needs in hand: never cast early.
   const holdIt = new Uint8Array(defs.length);
   if (combo) for (const l of combo.lines) for (const n of l.needs) if (n.mode === 'now' || n.mode === 'hand') holdIt[n.ci] = 1;
-  const helps = defs.map((d, i) => !!(isPiece[i] || (d.spell && (d.spell.effect || d.spell.find || d.spell.mana || d.spell.ramp || d.spell.etbMana || d.spell.landFromHand || d.spell.treasure || d.spell.landToken || d.spell.imprint))));
+  const helps = defs.map((d, i) => !!(isPiece[i] || (d.spell && (d.spell.effect || d.spell.find || d.spell.mana || d.spell.ramp || d.spell.etbMana || d.spell.landFromHand || d.spell.treasure || d.spell.landToken || d.spell.imprint || d.spell.search))));
   const demand = colorDemand(combo ? defs.map((d, i) => ({ ...d, count: helps[i] ? d.count * (isPiece[i] ? 4 : 1) : 0 })) : defs);
 
   const st = emptyStats(turns, defs.length);
+
+  // Mana that only casts some spells (Cavern of Souls, Eldrazi Temple): each restriction in the
+  // deck gets a bit, and payKind[ci] says which ones card ci's spell fits. ABILITY fits none.
+  const kindBits = new Map();
+  for (const d of defs) for (const L of [d.land, d.mdfcLand, d.spell?.mana]) for (const r of L?.restricted || []) {
+    if (r.kind !== null && r.kind !== 'unknown' && !kindBits.has(r.kind)) kindBits.set(r.kind, 1 << kindBits.size);
+  }
+  const payKind = defs.map((d) => (d.spell ? [...kindBits].reduce((a, [k, bit]) => a | (fitsKind(k, d.spell) ? bit : 0), 0) : 0));
+  const ABILITY = 0, ANY_KIND = -1;
+  const fits = (r, kind) => r.kind === null || !!(kind & (kindBits.get(r.kind) || 0));
 
   // bf: lands on the battlefield. perms: nonland permanents we cast or made (for mana and
   // for "unless you control an Equipment"-style checks). Mana sources share one shape:
@@ -190,16 +197,33 @@ export function simulateChunks(model, opts, from, to) {
   // mana as itself and the rest as `extra`; `tapped` says the first is spent, bit j of
   // `usedExtra` that extra mana j is. Mana made by one tap can pay for several spells that turn.
   let lib, hand, command, bf, perms, turn, pendingDiscard, pendingDraw, expiring, expiringNext, grave;
+  let gone = -1; // while looking at next turn, the position in hand of the land played now
   let ahead = false; // looking at next turn: lands that entered tapped count as untapped
   let topSet = false; // a tutor put a card on top of the library: don't shuffle it away
   // Effects of what's in play: land types every land has (Urborg, Leyline of the
   // Guildpact) and whether lands enter untapped (Spelunking).
-  let grant = 0, untapAll = false;
+  let grant = 0, untapAll = false, anyLands = false; // anyLands: Chromatic Lantern, The World Tree
+  let reducers = []; // [{ kind, amount }] from what's in play (Medallions)
+  let yard = 0; // used fetchlands in the graveyard, for Deathrite Shaman
+  let extraDrops = 0; // more land drops this turn (Explore)
+  let suspended = []; // [{ ci, turn }] cards that resolve on a later turn
+  let warped = []; // cards to cast again from exile
   function refreshStatics() {
     grant = 0;
     untapAll = false;
-    for (const x of bf) grant |= x.L.grantTypes || 0;
-    for (const p of perms) { grant |= p.grantTypes || 0; if (p.untapLands) untapAll = true; }
+    anyLands = false;
+    reducers = [];
+    let creaturesTap = false;
+    for (const x of bf) { grant |= x.L.grantTypes || 0; if (x.L.anyColorFrom && bf.length >= x.L.anyColorFrom) anyLands = true; }
+    for (const p of perms) {
+      grant |= p.grantTypes || 0;
+      if (p.untapLands) untapAll = true;
+      if (p.anyColorLands) anyLands = true;
+      if (p.creaturesTap) creaturesTap = true;
+      if (p.reduces) reducers.push(...p.reduces);
+    }
+    // Cryptolith Rite: every creature is a mana creature.
+    if (creaturesTap) for (const p of perms) if (!p.isSource && p.typeLine.includes('creature')) Object.assign(p, makeRock(ANY_COLOR), { enteredTurn: p.enteredTurn, readyTurn: p.enteredTurn + 1 });
   }
   const artifactCount = () => {
     let n = 0;
@@ -213,14 +237,32 @@ export function simulateChunks(model, opts, from, to) {
   const needLand = (extra = 0) => (combo ? comboLands() < comboLandGoal() - extra : bf.length + landsInHand() + extra < Math.min(wantLands, turn + 2));
   const controls = (word) => perms.some((p) => hasType(p.typeLine, word)) || hand.some((ci) => hasType((defs[ci].spell?.typeLine || '').toLowerCase(), word));
 
-  // Mana a source can make for a spell of `kind` ('creature' | 'spell' | 'other'; null = any).
+  // Permanents that could be tapped for Springleaf Drum: not mana sources that are ready themselves.
+  const helpers = (words) => perms.filter((p) => !p.isTreasure && (!p.isSource || turn < p.readyTurn) && words.some((w) => w === 'permanent' || p.typeLine.includes(w))).length;
+  const tapsOne = (x) => !!x.L?.cond?.some((c) => c.tapOne);
+
+  // Mana a source can make for a spell of `kind` (a payKind; ANY_KIND = all of them).
   function srcMask(x, kind, freeOnly) {
     if (x.L.minLands > bf.length) return 0; // Temple of the False God
     let m = x.mask;
-    if (x.isLand) m |= grant; // a land that is also a Swamp taps for {B}
+    if (x.isLand) m |= grant | (anyLands ? ANY_COLOR : 0); // a land that is also a Swamp taps for {B}
     for (const cd of x.L.cond) {
       if (cd.basicOrFresh) {
         if (x.enteredTurn === turn || bf.some((y) => y.isBasic)) m |= cd.mask;
+      } else if (cd.fresh) {
+        if (x.enteredTurn === turn) m |= cd.mask; // Mirrex
+      } else if (cd.mirror) { // Reflecting Pool
+        for (const y of bf) if (y !== x && !y.L.cond.some((c) => c.mirror)) m |= srcMask(y, ANY_KIND) & cd.mask;
+      } else if (cd.untap) { // Arbor Elf
+        for (const y of bf) if (cd.untap < 0 || (y.types | grant) & cd.untap) m |= srcMask(y, ANY_KIND);
+      } else if (cd.yard) {
+        if (yard > 0) m |= cd.mask;
+      } else if (cd.tapOne) {
+        // One helper each: with two Drums, the second needs a second creature.
+        let before = 0;
+        for (const y of bf) { if (y === x) break; if (tapsOne(y)) before++; }
+        if (!x.isLand) for (const y of perms) { if (y === x) break; if (tapsOne(y)) before++; }
+        if (helpers(cd.tapOne) > before) m |= cd.mask;
       } else if (cd.artifacts) {
         if (artifactCount() >= cd.artifacts) m |= cd.mask;
       } else if (cd.perm) {
@@ -232,7 +274,7 @@ export function simulateChunks(model, opts, from, to) {
           if (y === x || !y.isSource || y.etbTapped || (!y.isLand && turn < y.readyTurn)) return false;
           let c = y.mask | (y.isLand ? grant : 0);
           for (const r of y.L.restricted) if (r.kind === null) c |= r.mask;
-          for (const o of y.L.cond) if (!o.source) c |= o.mask;
+          for (const o of y.L.cond) if (!o.source && !o.mirror) c |= o.mask;
           return !!(c & cd.source);
         };
         if (bf.some(feeds) || perms.some(feeds)) m |= cd.mask;
@@ -242,17 +284,23 @@ export function simulateChunks(model, opts, from, to) {
     }
     for (const r of x.L.restricted) {
       if (freeOnly && r.life) continue;
-      if (r.kind === null || kind === null || r.kind === kind) m |= r.mask;
+      if (fits(r, kind)) m |= r.mask;
     }
     return m;
   }
 
   const ready = (x) => x.isLand ? true : turn >= x.readyTurn;
   // Every color `x` can make for any spell, its extra mana included (Gruul Turf's {G}).
-  const allColors = (x) => { let m = srcMask(x, null); for (const e of extraMana(x)) m |= e; return m; };
+  const allColors = (x) => { let m = srcMask(x, ANY_KIND); for (const e of extraMana(x)) m |= e; return m; };
 
   // Mana after the first that one tap of `x` makes (Sol Ring, Simic Growth Chamber).
-  const extraMana = (x) => (x.L.minLands > bf.length ? NONE : x.L.extra || NONE);
+  // Eldrazi Temple makes more for some kinds of spells, unless it was tapped for another.
+  function extraMana(x, kind = ABILITY, ignoreTapped = true) {
+    if (x.L.minLands > bf.length) return NONE;
+    let extra = x.L.extra || NONE;
+    if (kindBits.size && (ignoreTapped || !x.tapped || x.usedExtra)) for (const r of x.L.restricted) if (r.extra && r.extra.length > extra.length && r.kind !== null && fits(r, kind)) extra = r.extra;
+    return extra;
+  }
 
   // Untapped sources for a spell of `kind`, one entry per mana (slots: 0 for a source's
   // first mana, j + 1 for its extra mana j). includeTapped ignores mana already spent this
@@ -267,7 +315,7 @@ export function simulateChunks(model, opts, from, to) {
         // Avoid paying life, and keep Treasures for when nothing else will do.
         penalty.push(x.isTreasure ? 2 : x.L.tapLife || x.L.restricted.some((r) => r.life) ? 1 : 0);
       }
-      const extra = extraMana(x);
+      const extra = extraMana(x, kind, includeTapped);
       for (let j = 0; j < extra.length; j++) {
         if (!includeTapped && (x.usedExtra & (1 << j))) continue;
         masks.push(extra[j]); refs.push(x); slots.push(j + 1); penalty.push(0);
@@ -301,8 +349,15 @@ export function simulateChunks(model, opts, from, to) {
       const cut = Math.min(cost.generic, sp.domain * popcount(types & ANY_COLOR));
       if (cut) cost = { ...cost, generic: cost.generic - cut };
     }
-    if (sinks && sp.xSink) cost = { ...cost, generic: cost.generic + 1 }; // X is at least 1
-    return cost;
+    if (!combo && cost.x) cost = { ...cost, generic: cost.generic + cost.x }; // X is at least 1
+    return reduced(cost, sp);
+  }
+
+  // Medallions and friends in play: less generic mana.
+  function reduced(cost, sp) {
+    let cut = 0;
+    if (cost.generic) for (const r of reducers) if (fitsKind(r.kind, sp)) cut += r.amount;
+    return cut ? { ...cost, generic: Math.max(0, cost.generic - cut) } : cost;
   }
 
   const manaNeeded = (c) => c.generic + c.pips.length + c.twobrid.length;
@@ -323,7 +378,7 @@ export function simulateChunks(model, opts, from, to) {
       case 'basic': return bf.filter((x) => x.isBasic).length < (L.etbCount || 1); // battle lands need two
       case 'check': return !bf.some((x) => (x.types | grant) & L.etbTypes);
       case 'typeCount': return bf.filter((x) => (x.types | grant) & L.etbTypes).length < L.etbCount;
-      case 'reveal': return !hand.some((ci) => defs[ci].land && (defs[ci].land.types & L.etbTypes));
+      case 'reveal': return !hand.some((ci, i) => i !== gone && defs[ci].land && (defs[ci].land.types & L.etbTypes));
       case 'multiplayer': return !fmt.multiplayer;
       case 'earlyTurns': return turn > 3;
       case 'lowLife': return turn < 5;
@@ -509,6 +564,9 @@ export function simulateChunks(model, opts, from, to) {
     return out;
   }
 
+  // The cheaper cost a card in hand can be played for (warp, evoke, ...), or null.
+  const altCostOf = (d) => (d.spell.altCost && !combo ? reduced(d.spell.altCost.cost, d.spell) : null);
+
   // Biggest mana value in hand castable with `extra` (a would-be new land) in play.
   function maxCastable(extra, skipPos, nextTurn = false) {
     if (extra) bf.push(extra);
@@ -520,12 +578,16 @@ export function simulateChunks(model, opts, from, to) {
     for (let i = 0; i < pool.length; i++) {
       if (i === skipPos) continue;
       const d = defs[pool[i]];
-      if (!d.spell || d.spell.noCost || d.spell.cmc <= best || (combo && !helps[pool[i]])) continue;
-      const kind = d.spell.kind;
+      if (!d.spell || (combo && !helps[pool[i]])) continue;
+      const alt = i < hand.length ? altCostOf(d) : null;
+      if ((d.spell.noCost || d.spell.cmc <= best) && !(alt && d.spell.curveTurn > best)) continue;
+      const kind = payKind[pool[i]];
       const masks = cache[kind] || (cache[kind] = sourcesFor(kind, nextTurn).masks);
-      const cost = effectiveCost(d, skipPos);
-      if (manaNeeded(cost) > masks.length) continue;
-      if (payCost(masks, cost)) best = d.spell.cmc;
+      if (!d.spell.noCost && d.spell.cmc > best) {
+        const cost = effectiveCost(d, skipPos);
+        if (manaNeeded(cost) <= masks.length && payCost(masks, cost)) { best = d.spell.cmc; continue; }
+      }
+      if (alt && d.spell.curveTurn > best && manaNeeded(alt) <= masks.length && payCost(masks, alt)) best = d.spell.curveTurn;
     }
     if (extra) bf.pop();
     return best;
@@ -534,12 +596,14 @@ export function simulateChunks(model, opts, from, to) {
   // Biggest mana value in hand that next turn's mana could pay for in the right colors.
   function nextTurnCap() {
     let mana = 2; // this turn's land and the next one
-    for (const x of bf) mana += 1 + extraMana(x).length;
-    for (const x of perms) if (x.isSource) mana += 1 + extraMana(x).length;
+    for (const x of bf) mana += 1 + extraMana(x, ANY_KIND).length;
+    for (const x of perms) if (x.isSource) mana += 1 + extraMana(x, ANY_KIND).length;
     let cap = 0;
     for (const ci of command.length ? hand.concat(command) : hand) {
       const sp = defs[ci].spell;
-      if (sp && !sp.noCost && sp.cmc > cap && !(combo && !helps[ci]) && (sp.domain || manaNeeded(sp.cost) <= mana)) cap = sp.cmc;
+      if (!sp || (combo && !helps[ci])) continue;
+      if (!sp.noCost && sp.cmc > cap && (sp.domain || manaNeeded(sp.cost) <= mana)) cap = sp.cmc;
+      else if (sp.altCost && !combo && sp.curveTurn > cap && sp.curveTurn <= mana) cap = sp.curveTurn;
     }
     // A spell that costs less than its mana value (Leyline Binding) counts as the mana we have.
     return Math.min(cap, mana);
@@ -553,6 +617,7 @@ export function simulateChunks(model, opts, from, to) {
     bf.push(probe);
     turn++;
     ahead = true;
+    gone = skipPos;
     const tried = new Set();
     let best = maxCastable(null, skipPos, true);
     const follow = (ci) => {
@@ -573,12 +638,13 @@ export function simulateChunks(model, opts, from, to) {
     for (const f of fetches) if (best < cap) for (const k of fetchTargets(f)) follow(lib[k]);
     if (found >= 0) lib.splice(foundK, 0, found);
     ahead = false;
+    gone = -1;
     turn--;
     bf.pop();
     return Math.min(best, cap);
   }
 
-  const landColorsOf = (L) => { let m = 0; for (const c of L.cond) m |= c.mask; for (const r of L.restricted) if (r.kind === null) m |= r.mask; return m; };
+  const landColorsOf = (L) => { let m = 0; for (const c of L.cond) if (!c.mirror) m |= c.mask; for (const r of L.restricted) if (r.kind === null) m |= r.mask; return m; };
 
   function makeLandSource(L, mask, tapped, isBasic, ci) {
     return { L, mask, types: L.choiceSetsType ? mask : L.types, isBasic, isLand: true, tapped, usedExtra: 0, etbTapped: tapped, enteredTurn: turn, readyTurn: 0, isSource: true, ci };
@@ -605,7 +671,7 @@ export function simulateChunks(model, opts, from, to) {
   function leaveBattlefield(i) {
     const y = bf[i];
     if (!y.etbTapped) {
-      const free = y.tapped ? 0 : srcMask({ ...y, L: { ...y.L, restricted: y.L.restricted.filter((r) => r.kind === null && !r.life) } }, null);
+      const free = y.tapped ? 0 : srcMask({ ...y, L: { ...y.L, restricted: y.L.restricted.filter((r) => r.kind === null && !r.life) } }, ABILITY);
       if (free) addFleetingMana(free);
       const extra = extraMana(y);
       for (let j = 0; j < extra.length; j++) if (!(y.usedExtra & (1 << j))) addFleetingMana(extra[j]);
@@ -619,6 +685,7 @@ export function simulateChunks(model, opts, from, to) {
     if (L.surveil && !(L.surveilIfUntapped && src.etbTapped)) select(L.surveil);
     if (L.scry) select(L.scry);
     if (L.etbMana) addFleetingMana(L.etbMana);
+    if (L.exiles) { const i = bigColorless(L.imprint); if (i >= 0) hand.splice(i, 1); }
     // Lotus Field: sacrifice lands, already-used ones first, then the ones making the fewest
     // colors. With too few other lands it goes too (older wording: only untapped lands count).
     for (let n = 0; n < (L.sacrifice || 0); n++) {
@@ -651,6 +718,22 @@ export function simulateChunks(model, opts, from, to) {
     }
   }
 
+  // Ugin's Labyrinth: position in hand of the colorless card to exile, or -1.
+  function bigColorless(minMv) {
+    let pick = -1;
+    for (let i = 0; i < hand.length; i++) {
+      const sp = defs[hand[i]].spell;
+      if (sp?.colorless && sp.cmc >= minMv && !(combo && isPiece[hand[i]]) && (pick < 0 || sp.cmc > defs[hand[pick]].spell.cmc)) pick = i;
+    }
+    return pick;
+  }
+  const imprinted = new Map(); // a land -> the same land with a card exiled
+  const withImprint = (L) => {
+    if (!L.imprint || bigColorless(L.imprint) < 0) return L;
+    if (!imprinted.has(L)) imprinted.set(L, { ...L, extra: [COLOR_BITS.C], exiles: true });
+    return imprinted.get(L);
+  };
+
   // Plays the best land from hand. fromEffect: put onto the battlefield by a spell
   // ({ tapped }), which doesn't use the land drop and can't use a spell//land card's back.
   function chooseAndPlayLand(fromEffect = null) {
@@ -672,7 +755,7 @@ export function simulateChunks(model, opts, from, to) {
       seen.add(hand[pos]);
       const d = defs[hand[pos]];
       const options = [];
-      if (d.land) options.push({ L: d.land, mdfc: false });
+      if (d.land) options.push({ L: withImprint(d.land), mdfc: false });
       if (d.mdfcLand && !fromEffect && !(combo && worth(hand[pos], true) >= 90)) options.push({ L: d.mdfcLand, mdfc: true });
       for (const { L, mdfc } of options) {
         if (topSet && L.fetch) continue; // it would shuffle the tutored card away
@@ -714,7 +797,7 @@ export function simulateChunks(model, opts, from, to) {
               need += demand[c] / demandTotal / (1 + have[c]);
             }
             let score = castNow * 100 + gain * 20 + (tapped ? 5 : 0) - (mdfc ? 60 : 0);
-            if ((enters.etb === 'fast' || enters.etb === 'fastTwo' || enters.etb === 'earlyTurns') && !tapped) score += 3;
+            if ((enters.etb === 'fast' || enters.etb === 'fastTwo' || enters.etb === 'earlyTurns' || enters.etb === 'reveal') && !tapped) score += 3; // while they still can
             if (enters.etb === 'slow' && tapped) score -= 3;
             if (enters.isBasic) score += 1; // keeps duals that care about basics happy later
             if (shock && !tapped) score -= 8;
@@ -760,6 +843,7 @@ export function simulateChunks(model, opts, from, to) {
       ci = lib[best.k];
       lib.splice(best.k, 1);
       shuffle(lib, rng);
+      yard++;
       st.life += best.L.fetch.life;
       L = defs[ci].land;
     }
@@ -814,7 +898,7 @@ export function simulateChunks(model, opts, from, to) {
   function lifeFor(x, pip, kind) {
     if (srcMask(x, kind, true) & pip) return 0;
     let cheapest = Infinity;
-    for (const r of x.L.restricted) if (r.life && (r.mask & pip) && (r.kind === null || r.kind === kind)) cheapest = Math.min(cheapest, r.life);
+    for (const r of x.L.restricted) if (r.life && (r.mask & pip) && fits(r, kind)) cheapest = Math.min(cheapest, r.life);
     return cheapest === Infinity ? 0 : cheapest;
   }
 
@@ -827,6 +911,7 @@ export function simulateChunks(model, opts, from, to) {
       if (x.L.tapLife && !x.tapped && !x.usedExtra) st.life += x.L.tapLife;
       if (slot) { x.usedExtra |= 1 << (slot - 1); return; }
       x.tapped = true;
+      if (yard && x.L.cond.some((c) => c.yard)) yard--;
       if (!x.L.tapLife && n < pay.pipFor.length) st.life += lifeFor(x, pay.pipFor[n], kind);
     });
   }
@@ -836,21 +921,33 @@ export function simulateChunks(model, opts, from, to) {
   function castOne(onlyDraw) {
     const cache = {};
     const pool = command.length ? hand.concat(command) : hand;
-    let pick = -1, pickScore = -Infinity, pay = null, pickSrc = null, fromGrave = false;
+    let pick = -1, pickScore = -Infinity, pay = null, pickSrc = null, fromGrave = false, byAlt = false;
     for (let i = 0; i < pool.length; i++) {
       const d = defs[pool[i]];
-      if (!d.spell || d.spell.noCost) continue;
+      if (!d.spell) continue;
+      const alt = i < hand.length && usefulAlt(d.spell) ? altCostOf(d) : null;
+      if (d.spell.noCost && !alt) continue;
       if (onlyDraw && !d.spell.effect) continue;
       if (d.spell.effect?.discardIsCost && hand.length - 1 < d.spell.effect.discard) continue;
       if (d.spell.legendary && perms.some((p) => p.def === d)) continue; // the legend rule
       if (d.spell.discardLand && !hand.some((ci) => defs[ci].land)) continue; // Mox Diamond
-      const kind = d.spell.kind;
+      if (d.spell.imprint && imprintable() < 0) continue; // Chrome Mox
+      if (d.spell.sacCost && fodder(d.spell.sacCost) < 0) continue; // Village Rites
+      const kind = payKind[pool[i]];
       const srcs = cache[kind] || (cache[kind] = sourcesFor(kind, false));
       let score = onlyDraw ? -d.spell.cmc : d.spell.cmc * 10 + (d.spell.effect ? 0 : 1) + (d.spell.mana ? 5 : 0);
       // Spells that soak up spare mana wait until everything else that fits is cast: Offspring
       // first (it costs a set amount), then X spells, which take all the mana that is left.
       const soak = sinks && !onlyDraw && !!(d.spell.offspring || d.spell.xSink);
       if (soak) score = d.spell.xSink ? -200 : -100;
+      // Played for its cheaper cost only when nothing that costs as much can be cast.
+      if (alt) {
+        const altScore = onlyDraw ? -d.spell.curveTurn : d.spell.curveTurn * 10 - 1;
+        const p = altScore > pickScore && manaNeeded(alt) <= srcs.masks.length ? payCost(srcs.masks, alt, srcs.penalty) : null;
+        if (p) { pick = i; pickScore = altScore; pay = p; pickSrc = srcs; byAlt = true; }
+        if (d.spell.noCost) continue;
+        if (onlyDraw && p) continue;
+      }
       if (score <= pickScore) continue;
       let cost = effectiveCost(d, i < hand.length ? i : -1);
       if (manaNeeded(cost) > srcs.masks.length) continue;
@@ -858,7 +955,7 @@ export function simulateChunks(model, opts, from, to) {
       if (soak && d.spell.xSink) cost = { ...cost, generic: cost.generic + srcs.masks.length - manaNeeded(cost) };
       else if (soak && manaNeeded(cost) + d.spell.offspring <= srcs.masks.length) p = payCost(srcs.masks, { ...cost, generic: cost.generic + d.spell.offspring }, srcs.penalty);
       if (!p) p = payCost(srcs.masks, cost, srcs.penalty);
-      if (p) { pick = i; pickScore = score; pay = p; pickSrc = srcs; }
+      if (p) { pick = i; pickScore = score; pay = p; pickSrc = srcs; byAlt = false; }
     }
     // Flashback from the graveyard, after the spells in hand that cost the same.
     if (sinks && !onlyDraw) {
@@ -867,29 +964,40 @@ export function simulateChunks(model, opts, from, to) {
         const cost = d.spell.flashback;
         const score = manaNeeded(cost) * 10 - 2;
         if (score <= pickScore) continue;
-        const kind = d.spell.kind;
+        const kind = payKind[grave[j]];
         const srcs = cache[kind] || (cache[kind] = sourcesFor(kind, false));
         if (manaNeeded(cost) > srcs.masks.length) continue;
         const p = payCost(srcs.masks, cost, srcs.penalty);
-        if (p) { pick = j; pickScore = score; pay = p; pickSrc = srcs; fromGrave = true; }
+        if (p) { pick = j; pickScore = score; pay = p; pickSrc = srcs; fromGrave = true; byAlt = false; }
       }
     }
     if (pick < 0) return null;
-    return castAt(pick, pay, pickSrc, fromGrave);
+    return castAt(pick, pay, pickSrc, fromGrave, null, byAlt);
+  }
+
+  // Evoking a creature that does nothing in a goldfish game (Shriekmaw) only loses the creature.
+  const usefulAlt = (sp) => !!sp.altCost && (sp.altCost.kind !== 'evoke' || !!(sp.effect || sp.ramp || sp.find || sp.treasure));
+
+  // The permanent we'd miss least with one of these types, to sacrifice: tokens, then
+  // permanents that make no mana. -1 when there is none.
+  function fodder(words) {
+    const fit = perms.map((p, i) => [p, i]).filter(([p]) => !p.fleeting && !(p.isTreasure && p.tapped) && !(combo && p.def && isPiece[defs.indexOf(p.def)]) && isType(p.typeLine, words));
+    const best = fit.find(([p]) => !p.def && !p.isTreasure) || fit.find(([p]) => p.isTreasure) || fit.find(([p]) => !p.isSource) || fit[0];
+    return best ? best[1] : -1;
   }
 
   // Pays for and resolves the card at `pick` (in hand, then the command zone, or in the
-  // graveyard). target: the card a tutor is cast for.
-  function castAt(pick, pay, pickSrc, fromGrave = false, target = null) {
+  // graveyard). target: the card a tutor is cast for. byAlt: for its cheaper cost.
+  function castAt(pick, pay, pickSrc, fromGrave = false, target = null, byAlt = false) {
     const fromHand = !fromGrave && pick < hand.length;
     const ci = fromGrave ? grave[pick] : fromHand ? hand[pick] : command[pick - hand.length];
     const d = defs[ci];
     const sp = d.spell;
     const sacrifice = sp.extraCost?.sacrifice && canSkipExtra(sp.extraCost, d, fromHand ? pick : -1);
-    tapFor(pay, pickSrc, sp.kind);
+    tapFor(pay, pickSrc, payKind[ci]);
     if (fromGrave) grave.splice(pick, 1); // exiled after its flashback
     else if (fromHand) hand.splice(pick, 1);
-    else if (fmt.oneCommanderCast) command.length = 0; // Duel Commander: one commander from the command zone per game
+    else if (fmt.oneCommanderCast && d.commander) command = command.filter((c) => !defs[c].commander); // Duel Commander: one commander from the command zone per game
     else command.splice(pick - hand.length, 1);
     if (sp.discardLand) {
       // Mox Diamond: discard the land in hand we'd miss least.
@@ -901,7 +1009,9 @@ export function simulateChunks(model, opts, from, to) {
         if (v < low) { low = v; worst = i; }
       }
       hand.splice(worst, 1);
+      yard++;
     }
+    if (sp.sacCost && !(combo && sp.find)) { const i = fodder(sp.sacCost); if (i >= 0) perms.splice(i, 1); }
     if (sacrifice) {
       // Sacrificed instead of paying the extra mana: give up a spare Treasure or a non-mana permanent first.
       const words = [].concat(sp.extraCost.unlessType);
@@ -910,10 +1020,31 @@ export function simulateChunks(model, opts, from, to) {
       if (fit) perms.splice(fit[1], 1);
     }
     perms = perms.filter((x) => !(x.isTreasure && x.tapped)); // spent Treasures are gone
-    if (sp.isPermanent) { enterPermanent(sp, d, ci); refreshStatics(); }
+    const alt = byAlt ? sp.altCost.kind : null;
+    if (alt === 'suspend') { suspended.push({ ci, turn: turn + sp.altCost.delay }); return pay.length; }
+    resolveCard(ci, { fromGrave, target, alt });
+    // Mana spent: the mana value, or what was paid when that was more (extra costs, Offspring,
+    // X) or the spell got cheaper (domain, flashback, Medallions, warp). null means nothing was
+    // cast; free spells return 0.
+    if (fromGrave || byAlt || reducers.length) return pay.length;
+    return Math.max(sp.domain ? 0 : sp.cmc - (sp.phyrexian || 0), pay.length);
+  }
+
+  // What the card does once it is paid for.
+  function resolveCard(ci, { fromGrave = false, target = null, alt = null } = {}) {
+    const d = defs[ci], sp = d.spell;
+    if (sp.isPermanent && alt !== 'evoke') {
+      const perm = enterPermanent(sp, d);
+      if (alt === 'warp') { perm.leaves = true; warped.push(ci); } // gone at end of turn, cast again later
+      if (alt === 'impending') perm.typeLine = perm.typeLine.replace('creature', '');
+      refreshStatics();
+    }
     if (sp.etbMana) for (const m of sp.etbMana) addFleetingMana(m);
     if (sp.landToken) placeLand(sp.landToken, sp.landToken.mask, !untapAll && sp.landToken.etb === 'tapped');
     if (sp.treasure) makeTreasures(sp.treasure.now);
+    for (const t of sp.tokens || NONE) makeTokens(t, t.now);
+    if (sp.extraLandNow) extraDrops += sp.extraLandNow;
+    if (sp.untapsLands) untapLands(sp.untapsLands);
     if (sp.effect) resolve(sp.effect);
     if (sp.ramp) rampLands(sp.ramp);
     if (sp.find && !(sinks && sp.tutor)) search(sp.find, target);
@@ -924,11 +1055,63 @@ export function simulateChunks(model, opts, from, to) {
       if (sp.flashback && !fromGrave && !sp.isPermanent) grave.push(ci);
     }
     refreshStatics();
-    // Mana spent: the mana value, or what was paid when that was more (extra costs, Offspring,
-    // X) or the spell got cheaper (domain, flashback). null means nothing was cast; free
-    // spells return 0.
-    if (fromGrave) return pay.length;
-    return Math.max(sp.domain ? 0 : sp.cmc - (sp.phyrexian || 0), pay.length);
+  }
+
+  // Frantic Search: untap the lands that make the most mana.
+  function untapLands(n) {
+    const spent = bf.filter((x) => x.tapped || x.usedExtra).sort((a, b) => extraMana(b).length - extraMana(a).length);
+    for (const x of spent.slice(0, n)) { x.tapped = false; x.usedExtra = 0; x.etbTapped = false; }
+  }
+
+  // Zero-cost mana (Moxen, Lotus Petal) comes down before anything else. withCards: also the
+  // ones that cost a card from hand (Mox Diamond, Chrome Mox), once this turn's land is played.
+  function castFreeMana(withCards) {
+    for (let i = 0; i < hand.length; i++) {
+      const d = defs[hand[i]], sp = d.spell;
+      if (!sp || sp.noCost || !sp.isPermanent || !(sp.mana || sp.imprint) || manaNeeded(effectiveCost(d, i)) > 0) continue;
+      if (sp.legendary && perms.some((p) => p.def === d)) continue;
+      if ((sp.discardLand || sp.imprint) && !withCards) continue;
+      if (sp.discardLand && !hand.some((ci) => defs[ci].land)) continue;
+      if (sp.imprint && imprintable() < 0) continue;
+      castAt(i, Object.assign([], { pipFor: [] }), { refs: [], slots: [] });
+      i = -1; // positions moved
+    }
+  }
+
+  // Spare mana at the end of the turn goes into searching for lands (Myriad Landscape,
+  // Wayfarer's Bauble, Lander tokens) and then into Clues. Treasures are kept for spells.
+  function useSpareMana() {
+    let used = 0;
+    const payWith = (cost, self) => {
+      const all = sourcesFor(ABILITY, false);
+      const keep = all.refs.map((_, k) => k).filter((k) => all.refs[k] !== self && !(all.refs[k].isTreasure && !all.refs[k].fleeting));
+      if (manaNeeded(cost) > keep.length) return false;
+      const srcs = { masks: keep.map((k) => all.masks[k]), refs: keep.map((k) => all.refs[k]), penalty: keep.map((k) => all.penalty[k]), slots: keep.map((k) => all.slots[k]) };
+      const p = payCost(srcs.masks, cost, srcs.penalty);
+      if (!p) return false;
+      tapFor(p, srcs, ABILITY);
+      used += p.length;
+      return true;
+    };
+    const finds = (ramp) => fetchTargets(ramp).length > 0 && (ramp.count > 0 || needLand());
+    for (const x of bf.slice()) {
+      const s = x.L.search;
+      if (!s || x.tapped || x.etbTapped || x.usedExtra || !finds(s.ramp)) continue;
+      // One land for one land is only worth it for a color we don't have.
+      if (s.ramp.count < 2 && !fetchTargets(s.ramp).some((k) => landValue(defs[lib[k]].land) >= 20)) continue;
+      if (!payWith(s.cost, x)) continue;
+      bf.splice(bf.indexOf(x), 1);
+      yard++;
+      rampLands(s.ramp);
+    }
+    for (const x of perms.slice()) {
+      const s = x.search;
+      if (!s || (s.ramp && !finds(s.ramp)) || (s.tap && turn < (x.readyTurn ?? 0)) || !payWith(s.cost, x)) continue;
+      perms.splice(perms.indexOf(x), 1);
+      if (s.ramp) rampLands(s.ramp); else drawCards(s.draw);
+    }
+    if (used) refreshStatics();
+    return used;
   }
 
   // "Search your library for up to N <types> cards with mana value M or less": the ones that
@@ -960,22 +1143,22 @@ export function simulateChunks(model, opts, from, to) {
     let used = 0;
     for (const x of bf) {
       if (!x.L.sink || x.tapped || x.etbTapped || x.usedExtra) continue;
-      const all = sourcesFor('ability', false);
+      const all = sourcesFor(ABILITY, false);
       const keep = all.refs.map((r, k) => k).filter((k) => all.refs[k] !== x);
       const srcs = { masks: keep.map((k) => all.masks[k]), refs: keep.map((k) => all.refs[k]), penalty: keep.map((k) => all.penalty[k]), slots: keep.map((k) => all.slots[k]) };
       if (manaNeeded(x.L.sink) > srcs.masks.length) continue;
       const p = payCost(srcs.masks, x.L.sink, srcs.penalty);
       if (!p) continue;
-      tapFor(p, srcs, 'ability');
+      tapFor(p, srcs, ABILITY);
       x.tapped = true;
       used += p.length;
     }
     for (let i = perms.length - 1; i >= 0; i--) {
       if (!perms[i].isMutagen) continue;
-      const srcs = sourcesFor('ability', false);
+      const srcs = sourcesFor(ABILITY, false);
       const p = srcs.masks.length ? payCost(srcs.masks, ONE, srcs.penalty) : null;
       if (!p) break;
-      tapFor(p, srcs, 'ability');
+      tapFor(p, srcs, ABILITY);
       perms.splice(i, 1);
       used++;
     }
@@ -983,8 +1166,10 @@ export function simulateChunks(model, opts, from, to) {
     return used;
   }
 
+  const makeTokens = (t, n) => { for (let k = 0; k < n; k++) perms.push({ typeLine: t.typeLine, isSource: false, search: t.use }); };
+
   function enterPermanent(sp, def) {
-    const perm = { def, enteredTurn: turn, typeLine: (sp.typeLine || '').toLowerCase(), isSource: false, extraLand: sp.extraLandDrops || 0, grantTypes: sp.grantTypes || 0, untapLands: sp.untapLands };
+    const perm = { reduces: sp.reduces?.length ? sp.reduces : null, anyColorLands: sp.anyColorLands, creaturesTap: sp.creaturesTap, turnDraw: sp.turnDraw || 0, search: sp.search || null, tokens: sp.tokens?.filter((t) => t.upkeep || t.later.length), def, enteredTurn: turn, typeLine: (sp.typeLine || '').toLowerCase(), isSource: false, extraLand: sp.extraLandDrops || 0, grantTypes: sp.grantTypes || 0, untapLands: sp.untapLands };
     if (sp.mana) {
       Object.assign(perm, {
         L: sp.mana, mask: sp.mana.mask, types: 0, isBasic: false, isLand: false, isSource: true,
@@ -996,7 +1181,7 @@ export function simulateChunks(model, opts, from, to) {
       perm.treasureUpkeep = sp.treasure.upkeep;
       perm.treasureTurns = sp.treasure.later.map((k) => turn + k);
     }
-    if (combo && sp.imprint) {
+    if (sp.imprint) {
       // Chrome Mox: exile the nonartifact, nonland card we'd miss least for its colors.
       const i = imprintable();
       if (i >= 0) {
@@ -1005,6 +1190,7 @@ export function simulateChunks(model, opts, from, to) {
       }
     }
     perms.push(perm);
+    return perm;
   }
 
   const makeRock = (mask) => ({ L: { mask, cond: NONE, restricted: NONE, extra: NONE }, mask, types: 0, isBasic: false, isLand: false, isSource: true, tapped: false, usedExtra: 0, etbTapped: false, enteredTurn: turn, readyTurn: turn });
@@ -1029,7 +1215,7 @@ export function simulateChunks(model, opts, from, to) {
   // A tutor resolves. target: the card to find, or null to choose: outside combo mode a land
   // when we're short of them, otherwise the priciest spell we can cast next turn.
   function search(f, target) {
-    if (target === null && (f.byX || f.pact || f.sacrifice || f.discard)) return;
+    if (target === null && (f.byX || f.pact || f.discard)) return;
     for (let n = 0; n < f.count; n++) {
       let ci = n === 0 ? target : null;
       if (ci === null) {
@@ -1053,10 +1239,10 @@ export function simulateChunks(model, opts, from, to) {
       for (const a of defs[hand[i]].fromHand || NONE) {
         if (!a.land || (combo && isPiece[hand[i]])) continue;
         const ks = fetchTargets(a.land);
-        const srcs = sourcesFor('ability', false);
+        const srcs = sourcesFor(ABILITY, false);
         const p = ks.length && a.cost.generic + a.cost.pips.length <= srcs.masks.length ? payCost(srcs.masks, a.cost, srcs.penalty) : null;
         if (!p) continue;
-        tapFor(p, srcs, 'ability');
+        tapFor(p, srcs, ABILITY);
         hand.splice(i, 1);
         let best = ks[0];
         for (const k of ks) if (landValue(defs[lib[k]].land) > landValue(defs[lib[best]].land)) best = k;
@@ -1077,7 +1263,8 @@ export function simulateChunks(model, opts, from, to) {
     const d = defs[ci], sp = d.spell;
     if (!combo) {
       if (landish[ci]) return needLand(inHand ? -1 : 0) ? 100 : 5;
-      return sp.cmc <= bf.length + 1 ? 50 + sp.cmc : 24;
+      const mv = sp.altCost ? sp.curveTurn : sp.cmc;
+      return mv <= bf.length + 1 ? 50 + mv : 24;
     }
     if (plan.wanted.has(ci)) return 100;
     if (inHand && plan.held.has(ci) && hand.filter((x) => x === ci).length <= plan.held.get(ci)) return 95;
@@ -1137,18 +1324,19 @@ export function simulateChunks(model, opts, from, to) {
   const manaShort = () => plan.mana > bf.length + lastingSources() + (landsInHand() ? 1 : 0);
 
   // One entry per mana we could still make this turn, with what it can pay for by spell kind.
-  const KINDS = ['creature', 'spell', 'other', 'ability'];
+  const KINDS = [...new Set([...payKind, ABILITY])];
+  const unitOf = (m) => Object.fromEntries(KINDS.map((k) => [k, m]));
   function manaUnits() {
     const units = [], at = new Map();
     for (const kind of KINDS) {
       const srcs = sourcesFor(kind, false);
       srcs.refs.forEach((x, k) => {
         const slots = at.get(x) || at.set(x, []).get(x);
-        const u = slots[srcs.slots[k]] || (slots[srcs.slots[k]] = units[units.push({ creature: 0, spell: 0, other: 0, ability: 0 }) - 1]);
+        const u = slots[srcs.slots[k]] || (slots[srcs.slots[k]] = units[units.push(unitOf(0)) - 1]);
         u[kind] = srcs.masks[k];
       });
     }
-    return units.sort((a, b) => popcount(a.spell) - popcount(b.spell));
+    return units.sort((a, b) => popcount(a[ABILITY]) - popcount(b[ABILITY]));
   }
 
   // Can these costs be paid this turn, casting rituals first when that takes them there?
@@ -1163,16 +1351,16 @@ export function simulateChunks(model, opts, from, to) {
       const sp = defs[ci].spell;
       const spirit = (defs[ci].fromHand || NONE).find((a) => a.mana);
       if (spirit) rituals.push({ cost: null, mana: spirit.mana });
-      else if (sp && sp.etbMana && !sp.isPermanent && !sp.noCost && sp.etbMana.length > manaNeeded(sp.cost)) rituals.push({ cost: sp.cost, mana: sp.etbMana });
+      else if (sp && sp.etbMana && !sp.isPermanent && !sp.noCost && sp.etbMana.length > manaNeeded(sp.cost)) rituals.push({ cost: sp.cost, kind: payKind[ci], mana: sp.etbMana });
     }
     rituals.sort((a, b) => (a.cost ? manaNeeded(a.cost) : 0) - (b.cost ? manaNeeded(b.cost) : 0));
     for (const rit of rituals) {
       if (rit.cost) {
-        const paid = payAll(units, [{ cost: rit.cost, kind: 'spell' }]);
+        const paid = payAll(units, [{ cost: rit.cost, kind: rit.kind }]);
         if (!paid) continue;
         units = units.filter((_, k) => !paid.includes(k));
       }
-      for (const m of rit.mana) units.push({ creature: m, spell: m, other: m, ability: m });
+      for (const m of rit.mana) units.push(unitOf(m));
       if (payAll(units, costs)) return true;
     }
     return false;
@@ -1185,8 +1373,8 @@ export function simulateChunks(model, opts, from, to) {
   function canWin() {
     for (const s of plan.all) {
       if (s.wait || s.missing.length > 1) continue;
-      const costs = s.costs.map((ci) => ({ cost: effectiveCost(defs[ci], -1), kind: defs[ci].spell.kind }));
-      if (s.line.mana) costs.push({ cost: s.line.mana, kind: 'ability' });
+      const costs = s.costs.map((ci) => ({ cost: effectiveCost(defs[ci], -1), kind: payKind[ci] }));
+      if (s.line.mana) costs.push({ cost: s.line.mana, kind: ABILITY });
       if (!s.missing.length) { if (payable(costs, s.held)) return s; continue; }
       const w = s.missing[0], need = s.line.needs.find((n) => n.ci === w);
       if (!defs[w].spell || !lib.includes(w)) continue;
@@ -1197,12 +1385,12 @@ export function simulateChunks(model, opts, from, to) {
         if (s.held.has(ci) && hand.filter((x) => x === ci).length <= s.held.get(ci)) continue;
         const sp = defs[ci].spell;
         const ways = [];
-        if (sp?.find && !sp.noCost && !sp.find.discardRandom) ways.push({ f: sp.find, cost: effectiveCost(defs[ci], hand.indexOf(ci)), kind: sp.kind });
-        for (const a of defs[ci].fromHand || NONE) if (a.find) ways.push({ f: a.find, cost: a.cost, kind: 'ability' });
+        if (sp?.find && !sp.noCost && !sp.find.discardRandom) ways.push({ f: sp.find, cost: effectiveCost(defs[ci], hand.indexOf(ci)), kind: payKind[ci] });
+        for (const a of defs[ci].fromHand || NONE) if (a.find) ways.push({ f: a.find, cost: a.cost, kind: ABILITY });
         for (const { f, cost, kind } of ways) {
           if (f.to === 'top' || !canFind(f, defs[w]) || (f.to === 'play' && need.mode === 'hand') || (f.sacrifice && spareCreature(f.sacrifice) < 0)) continue;
           const all = [...costs, { cost: f.byX ? { ...cost, generic: cost.generic + defs[w].spell.cmc } : cost, kind }];
-          if (f.to !== 'play' && need.mode !== 'hand') all.push({ cost: effectiveCost(defs[w], -1), kind: defs[w].spell.kind });
+          if (f.to !== 'play' && need.mode !== 'hand') all.push({ cost: effectiveCost(defs[w], -1), kind: payKind[w] });
           const reserved = new Map(s.held);
           reserved.set(ci, (reserved.get(ci) || 0) + 1);
           if (payable(all, reserved)) return s;
@@ -1219,7 +1407,7 @@ export function simulateChunks(model, opts, from, to) {
     let best = null;
     const cache = {};
     const sources = (kind, all) => {
-      const key = kind + all;
+      const key = `${kind}${all}`;
       if (cache[key]) return cache[key];
       const s = sourcesFor(kind, false);
       if (all) return (cache[key] = s);
@@ -1244,7 +1432,7 @@ export function simulateChunks(model, opts, from, to) {
       const d = defs[ci], sp = d.spell;
       const inHand = i < hand.length;
       const useFromHand = (then) => (pay, srcs) => {
-        tapFor(pay, srcs, 'ability');
+        tapFor(pay, srcs, ABILITY);
         perms = perms.filter((x) => !(x.isTreasure && x.tapped));
         hand.splice(i, 1);
         then();
@@ -1254,20 +1442,21 @@ export function simulateChunks(model, opts, from, to) {
         for (const a of d.fromHand || NONE) {
           if (a.find && !topSet) {
             const t = bestTarget(a.find);
-            if (t !== null) consider(68, a.cost, 'ability', useFromHand(() => search(a.find, t)), true);
+            if (t !== null) consider(68, a.cost, ABILITY, useFromHand(() => search(a.find, t)), true);
           }
-          if (a.draw && missing && worth(ci, true) < 40) consider(30, a.cost, 'ability', useFromHand(() => drawCards(a.draw)));
+          if (a.draw && missing && worth(ci, true) < 40) consider(30, a.cost, ABILITY, useFromHand(() => drawCards(a.draw)));
         }
       }
       if (!sp || sp.noCost) return;
       if (sp.legendary && perms.some((p) => p.def === d)) return;
       if (sp.discardLand && landsInHand() < 2) return;
+      if (sp.sacCost && !sp.find && fodder(sp.sacCost) < 0) return;
       if (sp.effect?.discardIsCost && hand.length - 1 < sp.effect.discard) return;
       const cost = effectiveCost(d, inHand ? i : -1);
       const cast = (target = null) => (pay, srcs) => castAt(i, pay, srcs, false, target);
       if (isPiece[ci]) {
         const need = plan.best.line.needs.find((n) => n.ci === ci);
-        if (need && need.mode !== 'now' && need.mode !== 'hand' && sp.isPermanent && plan.held.has(ci)) consider(missing ? 58 : 66, cost, sp.kind, cast(), true);
+        if (need && need.mode !== 'now' && need.mode !== 'hand' && sp.isPermanent && plan.held.has(ci)) consider(missing ? 58 : 66, cost, payKind[ci], cast(), true);
         if (needed || (holdIt[ci] && hand.filter((x) => x === ci).length < 2)) return;
       }
       const f = sp.find;
@@ -1275,20 +1464,20 @@ export function simulateChunks(model, opts, from, to) {
         const t = bestTarget(f);
         // Two pieces short with mana to spare: the next draws may bring one of them, so wait and
         // let the tutor find the other. (Short of mana, casting it now saves mana later.)
-        const wait = f.to !== 'top' && missing > 1 && tutors < missing && manaNeeded(cost) + plan.mana <= sources(sp.kind, true).masks.length;
+        const wait = f.to !== 'top' && missing > 1 && tutors < missing && manaNeeded(cost) + plan.mana <= sources(payKind[ci], true).masks.length;
         if (t !== null && !wait) {
           const full = f.byX ? { ...cost, generic: cost.generic + defs[t].spell.cmc } : cost;
-          consider(f.to === 'top' ? 62 : 70, full, sp.kind, (pay, srcs) => {
+          consider(f.to === 'top' ? 62 : 70, full, payKind[ci], (pay, srcs) => {
             if (f.sacrifice) perms.splice(spareCreature(f.sacrifice), 1);
             cast(t)(pay, srcs);
           }, true);
         }
       }
       const lasting = sp.isPermanent && (sp.mana || sp.treasure || sp.landToken || (sp.imprint && imprintable() >= 0));
-      if (lasting && manaNeeded(cost) === 0) consider(95, cost, sp.kind, cast());
-      else if (lasting || sp.ramp || sp.landFromHand) consider(short ? 75 : 6, cost, sp.kind, cast());
-      if (sp.effect && !(topSet && sp.effect.mayShuffle)) consider(missing ? 40 - sp.cmc + Math.min(9, sp.effect.look + sp.effect.draw) : 20 - sp.cmc, cost, sp.kind, cast());
-      if (sp.isPermanent && !lasting && !f) consider(2 - sp.cmc / 100, cost, sp.kind, cast());
+      if (lasting && manaNeeded(cost) === 0) consider(95, cost, payKind[ci], cast());
+      else if (lasting || sp.ramp || sp.landFromHand) consider(short ? 75 : 6, cost, payKind[ci], cast());
+      if (sp.effect && !(topSet && sp.effect.mayShuffle)) consider(missing ? 40 - sp.cmc + Math.min(9, sp.effect.look + sp.effect.draw) : 20 - sp.cmc, cost, payKind[ci], cast());
+      if (sp.isPermanent && !lasting && !f) consider(2 - sp.cmc / 100, cost, payKind[ci], cast());
     });
     if (needLand() && !landsInHand() && (!best || best.score < 72) && !topSet && landcycle() !== null) return true;
     if (!best) return false;
@@ -1402,7 +1591,8 @@ export function simulateChunks(model, opts, from, to) {
     expiring.length = 0;
     expiring.push(...expiringNext);
     expiringNext.length = 0;
-    if (perms.some((x) => x.fleeting)) perms = perms.filter((x) => !x.fleeting); // mana empties at end of turn
+    if (perms.some((x) => x.fleeting || x.leaves)) { perms = perms.filter((x) => !x.fleeting && !x.leaves); refreshStatics(); } // mana empties at end of turn
+    if (warped.length) { command.push(...warped); warped = []; }
   }
 
   function playGame(g) {
@@ -1418,8 +1608,19 @@ export function simulateChunks(model, opts, from, to) {
     topSet = false;
     expiring = [];
     expiringNext = [];
+    yard = 0;
+    suspended = [];
+    warped = [];
     seenTurn.fill(0);
     turn = 1;
+    // Gemstone Caverns: on the draw it starts in play and makes any color, for a card from hand.
+    const cavern = onPlay ? -1 : hand.findIndex((ci) => defs[ci].land?.openingHand);
+    if (cavern >= 0 && hand.length > 1) {
+      const ci = hand.splice(cavern, 1)[0], L = defs[ci].land;
+      if (combo) makePlan();
+      hand.splice(leastWorth(), 1);
+      bf.push(makeLandSource(L, ANY_COLOR, false, false, ci));
+    }
     // Leylines in the opening hand start the game on the battlefield.
     for (let i = hand.length - 1; i >= 0; i--) {
       const sp = defs[hand[i]].spell;
@@ -1443,13 +1644,21 @@ export function simulateChunks(model, opts, from, to) {
       for (const x of perms.slice()) {
         if (x.treasureUpkeep) makeTreasures(x.treasureUpkeep);
         if (x.treasureTurns) makeTreasures(x.treasureTurns.filter((t) => t === turn).length);
+        for (const t of x.tokens || NONE) makeTokens(t, t.upkeep + t.later.filter((k) => x.enteredTurn + k === turn).length);
       }
       if (pendingDiscard) { discardRandom(pendingDiscard); pendingDiscard = 0; }
       if (pendingDraw) { drawCards(pendingDraw); pendingDraw = 0; }
       if (!(onPlay && turn === 1)) drawCards(1);
+      for (const x of perms) if (x.turnDraw) drawCards(x.turnDraw); // Phyrexian Arena
+      if (suspended.length) {
+        const now = suspended.filter((x) => x.turn <= turn);
+        suspended = suspended.filter((x) => x.turn > turn);
+        for (const x of now) resolveCard(x.ci);
+      }
+      extraDrops = 0;
       let landsPlayed = 0;
       const playLands = () => {
-        let drops = 1;
+        let drops = 1 + extraDrops;
         for (const x of perms) drops += x.extraLand || 0;
         const before = landsPlayed;
         while (landsPlayed < drops && landsInHand() && chooseAndPlayLand()) landsPlayed++;
@@ -1461,6 +1670,7 @@ export function simulateChunks(model, opts, from, to) {
         continue;
       }
       let spent = 0;
+      castFreeMana(false);
       // No land in hand: try cheap draw spells first to find one.
       while (!landsInHand()) {
         const used = castOne(true) ?? landcycle();
@@ -1468,6 +1678,7 @@ export function simulateChunks(model, opts, from, to) {
         spent += used;
       }
       playLands();
+      castFreeMana(true);
 
       st.lands[turn] += bf.length;
       if (bf.length >= turn) st.hitDrop[turn]++;
@@ -1480,10 +1691,11 @@ export function simulateChunks(model, opts, from, to) {
         const d = defs[ci];
         if (!d.spell || !trackedSet[ci] || curveTurn(d) !== turn || seenTurn[ci] === turn) continue;
         seenTurn[ci] = turn;
-        const kind = d.spell.kind;
+        const kind = payKind[ci];
         const all = allBy[kind] || (allBy[kind] = sourcesFor(kind, true).masks);
         const enough = bf.length >= turn;
-        const ok = payCost(all, effectiveCost(d, i < hand.length ? i : -1)) !== null;
+        const alt = i < hand.length ? altCostOf(d) : null;
+        const ok = (!!alt && payCost(all, alt) !== null) || (!d.spell.noCost && payCost(all, effectiveCost(d, i < hand.length ? i : -1)) !== null);
         st.inHand[ci]++;
         if (enough) st.enough[ci]++;
         if (ok) { st.onCurve[ci]++; if (enough) st.onCurveGivenEnough[ci]++; }
@@ -1496,6 +1708,7 @@ export function simulateChunks(model, opts, from, to) {
         playLands();
       }
       if (sinks) spent += useSinks();
+      spent += useSpareMana();
       endTurn();
       spentTotal += spent;
       st.spent[turn] += spentTotal;
@@ -1551,8 +1764,9 @@ function comboSummary(st, games, turns, batches) {
   return { turns: rows, score, scoreMoe: batchMoe(batches, 'combo', 0), avgTurn, byCombo: st.comboLines };
 }
 
-// Spells whose cost reduction we can't model would skew the on-curve average.
-const headlineWeight = (d) => (d.spell.costReduction && !d.spell.domain ? 0 : d.count);
+// Spells whose cost reduction we can't model would skew the on-curve average, and so would
+// spells that are usually cast for free (Force of Will).
+const headlineWeight = (d) => (d.spell.costReduction && !d.spell.domain || d.spell.free ? 0 : d.count);
 
 // Copy-weighted average of per-spell rates from raw counts (arrays aligned with `tracked`).
 function weighted(defs, tracked, inHand, onCurve, enough, given) {
@@ -1598,6 +1812,9 @@ function summarize(st, defs, tracked, extra, curveTurn) {
       isDraw: !!defs[i].spell.effect,
       costReduction: !!defs[i].spell.costReduction,
       domain: !!defs[i].spell.domain,
+      free: !!defs[i].spell.free,
+      altCost: defs[i].spell.altCost?.kind ?? null,
+      hasX: !!defs[i].spell.cost.x,
       inHand: st.inHand[i] / g,
       // probabilities below are conditional on holding the spell on the turn equal to its mana value
       onCurve,
@@ -1611,7 +1828,7 @@ function summarize(st, defs, tracked, extra, curveTurn) {
   // Weighted averages. The independent-spells margin is only a fallback for tiny runs.
   let w = 0, s = 0, s2 = 0, v = 0, v2 = 0;
   for (const sp of spells) {
-    const c = sp.costReduction && !sp.domain ? 0 : sp.copies;
+    const c = sp.costReduction && !sp.domain || sp.free ? 0 : sp.copies;
     w += c; s += c * sp.onCurve; s2 += c * sp.onCurveGivenEnough;
     v += (c * sp.onCurveMoe) ** 2; v2 += (c * sp.onCurveGivenEnoughMoe) ** 2;
   }

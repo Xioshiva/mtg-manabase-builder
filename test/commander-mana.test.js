@@ -234,10 +234,8 @@ test('mana the simulator leaves out is named in the notes', () => {
   noted('Cabal Coffers', /needs another resource/);
   noted('Abundant Growth', /gives other permanents is not modelled/);
   for (const n of ['Crypt Ghast', 'Kinnan, Bonder Prodigy', 'Nyxbloom Ancient']) noted(n, /when you tap a permanent for mana is not counted/);
-  noted('Chromatic Lantern', /gives other permanents is not modelled/);
   // Chandra's "[+1]: Add {R}{R}" is a loyalty ability, not a mana ability that needs something else.
   assert.deepEqual(real('Chandra, Torch of Defiance').notes, []);
-  noted('Jet Medallion', /other spells cheaper is not modelled/);
   // Séance Board makes X mana for its soul counters, so nothing at first.
   assert.equal(real('Séance Board').spell.mana, null);
 });

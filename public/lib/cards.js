@@ -31,6 +31,34 @@ export function hasType(typeLine, word) {
   return typeLine.includes(word) || (typeLine.includes('changeling') && !NOT_CREATURE_TYPES.has(word));
 }
 
+// Which spells "Spend this mana only to cast ..." or "... spells you cast cost {1} less" means:
+// 'creature', 'spell' (instants and sorceries), 'colorless eldrazi' (both words must fit),
+// 'red|green' (either fits), null (every spell), or 'unknown'.
+function spellKind(desc) {
+  let d = desc.toLowerCase().split(/ or (?:to )?activate |, and that /)[0].trim();
+  if (/ of (?:the chosen|that) type/.test(d)) d = d.replace(/ of (?:the chosen|that) type/, '').replace(/^(an? )?spells?$/, 'creature');
+  if (/\b(?:with|from|that|of|monocolored)\b/.test(d)) return 'unknown';
+  const alts = d.split(/,? (?:and\/or|and|or) |, /).map((a) => a.split(/\s+/).filter((w) => w && !/^(?:an?|spells?)$/.test(w)).join(' ')).filter(Boolean);
+  const out = [...new Set(alts.map((a) => (/^(?:instant|sorcery)$/.test(a) ? 'spell' : a)))];
+  return out.length ? out.join('|') : null;
+}
+
+const historic = (sp) => /\b(?:Legendary|Artifact|Saga)\b/.test(sp.typeLine || '');
+// Whether the spell `sp` is one of the spells a spellKind() names.
+export function fitsKind(kind, sp) {
+  if (kind === null) return true;
+  if (kind === 'unknown') return false;
+  const typeLine = (sp.typeLine || '').toLowerCase();
+  return kind.split('|').some((alt) => alt.split(' ').every((w) => {
+    if (w === 'spell') return sp.kind === 'spell';
+    if (w === 'noncreature') return !sp.isCreature;
+    if (w === 'colorless') return sp.colorless;
+    if (w === 'historic') return historic(sp);
+    if (COLOR_WORD[w]) return !sp.colorless && [...sp.cost.pips, ...sp.cost.twobrid].some((p) => p & COLOR_BITS[COLOR_WORD[w]]);
+    return hasType(typeLine, w);
+  }));
+}
+
 function subtypes(typeLine) {
   const parts = (typeLine || '').split('—');
   return parts.length > 1 ? typeBits(parts[1]) : 0;
@@ -47,8 +75,8 @@ const ROMAN = { i: 1, ii: 2, iii: 3, iv: 4, v: 5, vi: 6 };
 
 // Reads "{T}: Add ..." abilities. Free, unconditional mana goes in `mask`; mana that needs
 // a land type or a basic in play goes in `cond`; mana that costs life or can only be
-// spent on some spells goes in `restricted` as { mask, kind, life } where kind is
-// 'creature', 'spell' (instants and sorceries) or null.
+// spent on some spells goes in `restricted` as { mask, kind, life, extra } where kind is one
+// of spellKind()'s and extra (optional) is the rest of the mana one tap makes for those spells.
 // Abilities that make more than one mana ("Add {C}{C}", "Add {G}{U}", "Add three mana of
 // any one color") put the mana after the first in `extra`, one mask per mana.
 // Signets and the Odyssey filter lands: "{1}, {T}: Add {W}{U}" turns one mana into two.
@@ -73,6 +101,26 @@ export function parseManaAbilities(text, { selfName = null } = {}) {
       freeLines++;
       continue;
     }
+    if (/^max speed —/.test(line.toLowerCase().trim())) {
+      out.notes.push('Its extra mana at max speed is not counted');
+      continue;
+    }
+    // Deathrite Shaman: a land in our graveyard, which a used fetchland is.
+    if (selfName && /^\{t\}: exile target land card from a graveyard\. add one mana of any color\.?$/.test(l)) {
+      out.cond.push({ mask: ANY_COLOR, types: 0, yard: true });
+      out.notes.push('Makes mana while one of your used fetchlands is in the graveyard, one land each time');
+      freeLines++;
+      continue;
+    }
+    // Arbor Elf, Voyaging Satyr: untapping a land is that land's mana once more.
+    const untap = selfName && l.match(/^\{t\}: untap (?:another )?target (forest|land|basic land|permanent)\.?$/);
+    if (untap) {
+      const types = typeBits(untap[1]);
+      out.cond.push({ mask: types || ANY_COLOR | COLOR_BITS.C, types: 0, untap: types || -1 });
+      out.notes.push(`Counted as the mana of a ${types ? untap[1][0].toUpperCase() + untap[1].slice(1) : 'land'} it untaps`);
+      freeLines++;
+      continue;
+    }
     const filter = l.match(FILTER);
     if (filter) {
       // Counted as one mana of either color: what it adds over the mana it takes. A Signet is
@@ -94,10 +142,12 @@ export function parseManaAbilities(text, { selfName = null } = {}) {
     if (!m) continue;
     const cost = m[1];
     const oneShot = selfName && (cost === `, sacrifice ${selfName.toLowerCase()}` || /^, sacrifice this (artifact|creature|enchantment)$/.test(cost));
+    // Springleaf Drum, Holdout Settlement: another permanent is tapped for it.
+    const tapOne = (cost.match(/^, tap an untapped (creature|permanent|artifact or creature) you control$/) || [])[1];
     if (oneShot) out.oneShot = true;
     // Everflowing Chalice: "Add {C} for each charge counter" and Séance Board's "Add X mana,
     // where X is the number of soul counters" make nothing without counters.
-    else if (/tap an untapped|sacrifice|discard|exile|\{\d|\{[wubrgc]\}/.test(cost) || /for each charge counter|^x mana[^.]*\bnumber of [a-z]+ counters/.test(m[2])) {
+    else if (!tapOne && /tap an untapped|sacrifice|discard|exile|\{\d|\{[wubrgc]\}/.test(cost) || /for each charge counter|^x mana[^.]*\bnumber of [a-z]+ counters/.test(m[2])) {
       out.unusable = true; // needs another resource; not counted as a mana source
       continue;
     }
@@ -117,11 +167,10 @@ export function parseManaAbilities(text, { selfName = null } = {}) {
     if (/if you control an? [^.]+ and an? [^.]+, add (?:\{c\})+ instead/.test(l)) out.notes.push("Counted as one {C}; the extra mana with the other Urza's lands is not modelled");
     if (/one mana of the chosen color/.test(l)) out.chosenColor = true;
     let kind = null;
-    const spend = l.match(/spend this mana only to cast (?:an? )?([a-z ]+?) spells?/);
+    const spend = l.match(/spend this mana only to cast ([^.]+)/);
     if (spend) {
-      if (/instant|sorcery/.test(spend[1])) kind = 'spell';
-      else if (/creature/.test(spend[1])) kind = 'creature';
-      else { kind = 'unknown'; out.notes.push(`Mana only for ${spend[1]} spells is ignored`); }
+      kind = spellKind(spend[1]);
+      if (kind === 'unknown') out.notes.push(`Mana only for ${spend[1]} is ignored`);
       if (/chosen type/.test(l)) out.notes.push('Treats "creature of the chosen type" mana as usable for any creature');
     } else if (/spend this mana only to activate abilities/.test(l)) {
       kind = 'unknown'; // Shang-Chi: its mana can't cast spells
@@ -139,7 +188,7 @@ export function parseManaAbilities(text, { selfName = null } = {}) {
     const damage = Number((l.match(/deals (\d+) damage to you/) || [])[1] || 0);
     const lifeCost = Number(life || 0) + (mask & ~COLOR_BITS.C ? damage : 0);
     const condTypes = l.match(/activate only if you control an? (\w+)(?: or an? (\w+))?/);
-    const artifacts = l.match(/activate only if you control (two|three|four) or more artifacts/);
+    const artifacts = l.match(/activate only if you control (two|three|four) or more artifacts/) || l.match(/activate only if you control (an) artifact\b/);
     // Temple of the False God: "Activate only if you control five or more lands."
     const minLands = l.match(/activate only if you control (two|three|four|five|six|seven) or more lands/);
     // Command Tower, Arcane Signet: the colors are cut down to the commander's once it is known.
@@ -156,6 +205,20 @@ export function parseManaAbilities(text, { selfName = null } = {}) {
       out.identity = true;
       out.notes.push("Counted as the commander's colors once a legendary creature or planeswalker is out");
     }
+    // The Grey Havens: colors that depend on the graveyard.
+    if (/any color among [^.]*\bgraveyard/.test(l)) {
+      out.notes.push('Its mana that depends on your graveyard is not counted');
+      continue;
+    }
+    // Plaza of Heroes: "any color among legendary permanents you control".
+    const legendary = /any color among legendary permanents you control/.test(l);
+    if (legendary) out.notes.push('Counted as any color once a legendary permanent is out');
+    // Reflecting Pool: what the other lands make.
+    const mirror = /any (?:type|color) that a land you control could produce/.test(l);
+    if (minLands && (out.mask || out.cond.length)) {
+      out.notes.push(`Its extra mana from ${minLands[1]} lands on is not counted`); // Shrine of the Forsaken Gods
+      continue;
+    }
     // Gaea's Cradle: "Add {G} for each creature you control" is counted as one {G} once you control one.
     const perEach = l.match(/ for each (creature|artifact|enchantment) you control/);
     if (/if a card is exiled with this land, add [^.]+ instead/.test(l)) out.notes.push('Its extra mana needs an exiled card and is not counted');
@@ -171,11 +234,21 @@ export function parseManaAbilities(text, { selfName = null } = {}) {
     if (lineLife) lifeLines = Math.min(lifeLines, lineLife); else freeLines++;
     if (/activate only if this land entered this turn or if you control a basic land/.test(l)) {
       out.cond.push({ mask, types: 0, basicOrFresh: true });
+    } else if (/activate only if this land entered this turn/.test(l)) {
+      out.cond.push({ mask, types: 0, fresh: true }); // Mirrex
+    } else if (mirror) {
+      out.cond.push({ mask: mask | COLOR_BITS.C, types: 0, mirror: true });
+      out.notes.push('Counted as the colors your other lands make');
+    } else if (tapOne) {
+      out.cond.push({ mask, types: 0, tapOne: tapOne.split(' or ') });
+      out.notes.push(`Makes mana once you have ${/^[aeiou]/.test(tapOne) ? 'an' : 'a'} ${tapOne} to tap that isn't a mana source itself`);
+    } else if (legendary) {
+      out.cond.push({ mask, types: 0, perm: ['legendary'] });
     } else if (legends || perEach) {
       out.cond.push({ mask, types: 0, perm: legends ? ['legendary creature', 'legendary planeswalker'] : [perEach[1]] });
       if (perEach) out.notes.push(`Counted as one mana once you control ${/^[aeiou]/.test(perEach[1]) ? 'an' : 'a'} ${perEach[1]}; more of them add no more`);
     } else if (artifacts) {
-      out.cond.push({ mask, types: 0, artifacts: COUNT_WORDS[artifacts[1]] });
+      out.cond.push({ mask, types: 0, artifacts: COUNT_WORDS[artifacts[1]] || 1 });
     } else if (minLands) {
       out.minLands = COUNT_WORDS[minLands[1]];
       out.mask |= mask;
@@ -183,8 +256,9 @@ export function parseManaAbilities(text, { selfName = null } = {}) {
     } else if (condTypes && typeBits(condTypes[0])) {
       out.cond.push({ mask, types: typeBits(condTypes[0]) });
     } else if (kind || lifeCost) {
-      out.restricted.push({ mask, kind, life: lifeCost });
-      if (extra.length && kind !== 'unknown') out.notes.push('Only the first mana of an ability that costs life or only casts some spells is counted');
+      const more = extra.length && kind && !lifeCost && kind !== 'unknown'; // Eldrazi Temple, Mishra's Workshop
+      out.restricted.push({ mask, kind, life: lifeCost, ...(more && { extra }) });
+      if (extra.length && !more && kind !== 'unknown') out.notes.push('Only the first mana of an ability that costs life is counted');
     } else {
       if (/activate only/.test(l)) out.notes.push(`Unrecognised condition on "${line.trim()}", treated as always available`);
       out.mask |= mask;
@@ -200,7 +274,7 @@ export function parseManaAbilities(text, { selfName = null } = {}) {
 function isManaLine(l) {
   return /^\{t\}(, pay \d+ life)?: add\b/.test(l)
     || FILTER.test(l) || HYBRID_FILTER.test(l)
-    || FETCH.test(l)
+    || FETCH.test(l) || FETCH_ON_ENTER.test(l)
     || /enters( the battlefield)? tapped/.test(l)
     || /^as [^,]+ enters, (?:choose a (?:color|basic land type|creature type)|you may behold)/.test(l)
     || /^this land is the chosen type\.?$/.test(l)
@@ -228,6 +302,10 @@ function grantedTypes(text) {
 // a Plains or Island card, put it onto the battlefield (tapped)".
 const FETCH = /^\{t\}, (?:pay (\d+) life, )?sacrifice [^:]+: search your library for an? (basic )?([a-z ,]{1,60}?) card, put it onto the battlefield( tapped)?/;
 
+// New Capenna's family lands (Riveteers Overlook): "When this land enters, sacrifice it. When you
+// do, search your library for a basic Swamp, Mountain, or Forest card, put it onto the battlefield tapped".
+const FETCH_ON_ENTER = /^when this land enters, sacrifice it\. when you do, search your library for an? ()(basic )([a-z ,]{1,60}?) card, put it onto the battlefield( tapped)/;
+
 // Drawbacks the simulator doesn't play, which make a land look better than it is. The search and
 // the list of lands worth adding leave these lands out unless the deck already plays them.
 const UNPLAYED_CATCH = [
@@ -241,12 +319,9 @@ const UNPLAYED_CATCH = [
   /return this land to its owner's hand/, // Undiscovered Paradise
   /opponent gains control of this land/, // Rainbow Vale
   /unless any player pays/, // Rhystic Cave
-  /activate only if this land entered this turn\./, // Mirrex
-  /: add [^.]*\. activate only if you control an artifact/, // Spire of Industry
-  /(?:type|color) that a (?:land|gate) you control could produce/, // Reflecting Pool, Gond Gate
+  /color that a gate you control could produce/, // Gond Gate
   /add one mana of any color among|choose a color of a permanent you control/, // Plaza of Heroes, Meteor Crater
   /color chosen as you drafted|of the circled colors/, // Paliano, Cryptic Spires
-  /spend this mana only to cast an? (?!creature|instant|sorcery)/, // Base Camp
   /mana abilities of this land cost/, // Thran Portal
 ];
 
@@ -293,7 +368,7 @@ export function parseLand(face, producedFallback) {
   for (const line of text.split('\n')) {
     const l = line.toLowerCase().trim();
     // Only a land whose own ability is just "{T}, (pay life,) sacrifice: search for a land" is a fetch.
-    const fetch = l.match(FETCH);
+    const fetch = l.match(FETCH) || l.match(FETCH_ON_ENTER);
     // "a basic land card" finds any basic; "a Plains or Island card" any land with those types.
     const fetchTypes = fetch && (typeBits(fetch[3]) || (fetch[2] && /^land$/.test(fetch[3]) ? ANY_COLOR : 0));
     if (fetchTypes) {
@@ -336,6 +411,23 @@ export function parseLand(face, producedFallback) {
   land.identity = !!mana.identity;
   land.notes.push(...mana.notes);
 
+  // Ugin's Labyrinth: exile a colorless card with mana value 7 or more from hand for {C}{C}.
+  const labyrinth = lower.match(/^imprint — when this land enters, you may exile a colorless card with mana value (\d+) or greater from your hand/m);
+  if (labyrinth) {
+    land.imprint = Number(labyrinth[1]);
+    land.notes = land.notes.filter((n) => !/exiled card/.test(n));
+    land.notes.push(`Makes {C}{C} when you have a colorless card with mana value ${labyrinth[1]} or more to exile as it enters`);
+  }
+  // Gemstone Caverns: on the draw it starts in play and makes any color.
+  if (/if this card is in your opening hand and you're not the starting player, you may begin the game with/.test(lower)) {
+    land.openingHand = true;
+    land.notes.push('On the draw, it starts in play from your opening hand and makes any color, for the card you need least');
+  }
+  // The World Tree: "As long as you control six or more lands, lands you control have ..."
+  const anyFrom = lower.match(/^as long as you control (\w+) or more lands, lands you control have "\{t\}: add one mana of any color\.?"/m);
+  if (anyFrom) land.anyColorFrom = COUNT_WORDS[anyFrom[1]] || 0;
+  land.search = parseSacSearch(text); // Myriad Landscape
+
   const chooseOther = lower.match(/choose a color other than (\w+)/);
   if (chooseOther) {
     const banned = COLOR_WORD[chooseOther[1]];
@@ -350,9 +442,10 @@ export function parseLand(face, producedFallback) {
   }
 
   const hasMana = land.mask || land.cond.length || land.restricted.length || land.choices || land.fetch;
-  if (!hasMana && producedFallback) land.mask = colorsToMask(producedFallback);
-  // Cabal Coffers: "{2}, {T}: Add {B} for each Swamp you control."
-  if (!hasMana && !land.mask && /^[^"\n]*: add\b/m.test(lower) && !/as a copy of/.test(lower)) land.notes.push('Its mana ability needs another resource, so the simulator does not use it as a mana source');
+  // Cabal Coffers ("{2}, {T}: Add {B} for each Swamp you control") needs mana to make mana.
+  const costly = /^[^"\n]*: add\b/m.test(lower);
+  if (!hasMana && producedFallback && !costly) land.mask = colorsToMask(producedFallback);
+  if (!hasMana && !land.mask && costly && !/as a copy of/.test(lower)) land.notes.push('Its mana ability needs another resource, so the simulator does not use it as a mana source');
 
   if (/enters( the battlefield)? tapped/.test(lower)) {
     let m;
@@ -370,7 +463,7 @@ export function parseLand(face, producedFallback) {
     else if (/unless a player has (\d+) or less life/.test(lower)) {
       land.etb = 'lowLife';
       land.notes.push('"Unless a player has 13 or less life" is treated as tapped on turns 1-4, untapped after');
-    } else if ((m = lower.match(/you may reveal an? (\w+)(?: or an? (\w+))? card from your hand/)) && typeBits(m[0])) {
+    } else if ((m = lower.match(/you may reveal an? (\w+)(?: or (?:an? )?(\w+))? card from your hand/)) && typeBits(m[0])) {
       land.etb = 'reveal'; land.etbTypes = typeBits(m[0]);
     } else if ((m = lower.match(/unless you control an? (\w+)(?: or an? (\w+))?/)) && typeBits(m[0])) {
       land.etb = 'check'; land.etbTypes = typeBits(m[0]);
@@ -410,6 +503,7 @@ export function parseLand(face, producedFallback) {
   const sink = text.match(/^((?:\{(?!T\})[^}]+\})+), \{T\}: (?!Add\b)(.*)$/m);
   if (sink && !/sacrifice|search|\badd\b/i.test(sink[2]) && !/\{X\}/.test(sink[1])) land.sink = parseCost(sink[1]);
   land.catch = UNPLAYED_CATCH.some((re) => re.test(lower.replaceAll(String(face.name || '').toLowerCase() || '\0', 'this land')))
+    || land.restricted.some((r) => r.kind === 'unknown')
     || !!land.fetch && land.etb === 'tapped'; // Bad River: enters tapped and only fetches next turn
   land.utility = lower.split('\n').some((l) => l.trim() && !isManaLine(l.trim()));
   return land;
@@ -452,6 +546,9 @@ function dropConditional(line, notes) {
   }).join(' ');
 }
 
+// Uro, Archon of Cruelty: "Whenever Uro enters or attacks, ..."
+const ENTERS_OR_ATTACKS = /^whenever (?!an? |another|one or more)[^,]* enters or attacks,/;
+
 // Reads card draw and library selection from rules text. Only spells' own text and
 // "when this enters" triggers on permanents count; activated and "whenever" abilities don't.
 // Modes ("• ...") count when the line that introduces them does.
@@ -471,7 +568,7 @@ export function parseDrawEffect(oracleText, typeLine, notes = []) {
   };
   let modesCount = false;
   // "As an additional cost to cast this spell, discard a card" (Thrill of Possibility).
-  const pitch = oracleText.toLowerCase().match(/as an additional cost to cast this spell, discard (a|an|one|two|three) cards?\b/);
+  const pitch = oracleText.toLowerCase().match(/as an additional cost to cast this spell, (?:sacrifice an? [a-z ]+ or )?discard (a|an|one|two|three) cards?\b/);
   for (const raw of stripReminder(oracleText).split('\n')) {
     let l = raw.toLowerCase().trim();
     if (!l) continue;
@@ -482,8 +579,8 @@ export function parseDrawEffect(oracleText, typeLine, notes = []) {
       const bare = l.replace(/"[^"]*"/g, '""'); // a token's quoted ability isn't this card's cost
       const colon = bare.indexOf(':');
       modesCount = !(colon > 0 && /\{|\bpay\b|sacrifice|exile|discard/.test(bare.slice(0, colon)) && !/^(choose|kicker|flashback|escape|cycling|channel)\b/.test(l))
-        && !/^(whenever|at the beginning|at end)/.test(l)
-        && (isSpell || /^when [^,]*\benters?\b/.test(l));
+        && (!/^(whenever|at the beginning|at end)/.test(l) || ENTERS_OR_ATTACKS.test(l))
+        && (isSpell || /^when [^,]*\benters?\b/.test(l) || ENTERS_OR_ATTACKS.test(l) || /^when you cast this spell,/.test(l));
       if (!modesCount) continue;
     }
     l = dropConditional(l, notes);
@@ -512,6 +609,7 @@ export function parseDrawEffect(oracleText, typeLine, notes = []) {
       || (/from among them into your hand/.test(l) ? l.match(/reveal the top (\w+) cards of your library/) : null);
     if (look) {
       eff.look = num(look[1]);
+      eff.lookMana = look[1] === 'x' && /where x is the amount of mana spent to cast this spell/.test(l); // Memory Deluge
       eff.lookPerLand = look[1] === 'x' && /where x is the number of lands you control/.test(l);
       const rest = l.slice(look.index);
       const ofThem = rest.match(/put (?:up to )?(one|two|three|a|an) of (?:them|those cards) into your hand/);
@@ -545,7 +643,8 @@ export function parseDrawEffect(oracleText, typeLine, notes = []) {
     const later = l.match(/at the beginning of your next upkeep, discard (a|an|one|two|three|\d+) cards? at random/);
     if (later) eff.delayedDiscard = (eff.delayedDiscard || 0) + num(later[1]);
   }
-  if (!eff.draw && !eff.scry && !eff.surveil && !eff.look && !eff.lookPerLand && !eff.rummage && !eff.impulse && !eff.arrange && !eff.delayedDraw && !eff.reveal) return null;
+  if (!eff.lookMana) delete eff.lookMana;
+  if (!eff.draw && !eff.scry && !eff.surveil && !eff.look && !eff.lookPerLand && !eff.lookMana && !eff.rummage && !eff.impulse && !eff.arrange && !eff.delayedDraw && !eff.reveal) return null;
   if (pitch) { eff.discard += num(pitch[1]); eff.discardFirst = true; eff.discardIsCost = true; }
   return eff;
 }
@@ -643,6 +742,21 @@ function parseHandAbilities(oracle, cmc) {
 
 // Treasure tokens the card makes without conditions: on entering (or resolving),
 // at the beginning of each upkeep, or from Saga chapters (chapter N fires N-1 turns later).
+const LANDER = { cost: parseCost('{2}'), tap: true, ramp: { types: ANY_COLOR, basicOnly: true, anyLand: false, count: 1, toHand: 0, tapped: true } };
+const CLUE = { cost: parseCost('{2}'), tap: false, draw: 1 };
+// Landers and Clues, counted the way Treasures are: [{ typeLine, use, now, upkeep, later }].
+function parseTokens(text, isSpell) {
+  const plain = text.replace(/\binvestigate( twice)?\b(?! (?:x|that many|three|for))/g, (_, two) => `create ${two ? 'two' : 'a'} clue token${two ? 's' : ''}`)
+    .replace(/you lose \d+ life and create/g, 'create')
+    .replace(/^(when [^,]*\benters) and (at the beginning of your upkeep), (create .*)$/gm, '$1, $3\n$2, $3');
+  const out = [];
+  for (const [word, use] of [['lander', LANDER], ['clue', CLUE]]) {
+    const t = parseTreasure(plain.replace(/\btreasure token/g, '-').replaceAll(`${word} token`, 'treasure token'), isSpell);
+    if (t) out.push({ typeLine: `artifact — ${word}`, use, ...t });
+  }
+  return out.length ? out : null;
+}
+
 function parseTreasure(text, isSpell) {
   const t = { now: 0, upkeep: 0, later: [] };
   for (const raw of text.split('\n')) {
@@ -662,6 +776,33 @@ function parseTreasure(text, isSpell) {
 // Lands a spell (or its "when this enters" / "when you cast this spell" trigger) puts into
 // play: from your hand (Arboreal Grazer, Spelunking) or from your library (Rampant Growth,
 // Cultivate, Primeval Titan, Sowing Mycospawn). Activated abilities don't count.
+function parseLandSearch(l) {
+  // Krosan Verge: "a Forest card and a Plains card".
+  const two = l.match(/search your library for an? (\w+) card and an? (\w+) card, put them onto the battlefield( tapped)?/);
+  if (two && typeBits(two[1]) && typeBits(two[2])) return { types: typeBits(two[0]), basicOnly: false, anyLand: false, count: 2, toHand: 0, tapped: !!two[3] };
+  const m = l.match(/search your library for (up to (one|two|three|four) |an? )(basic )?([a-z ,]*?)(land )?cards?(?: that share a land type)?(?: or a creature card with mana value \d or less)?(?:,| and)([^.]*)/);
+  if (!m || (!m[5] && !typeBits(m[4]))) return null;
+  // Each word before "card" must be a land type: not "artifact, creature, and/or land cards".
+  if (m[4].split(/[ ,]+/).some((w) => w && w !== 'or' && !TYPE_BITS[w] && !/^(?:snow|gate|cave|desert|town|nonbasic)$/.test(w))) return null;
+  const count = m[2] ? num(m[2]) : 1;
+  const rest = m[6];
+  const types = typeBits(m[4]) || ANY_COLOR;
+  const base = { types, basicOnly: !!m[3], anyLand: !m[3] && !typeBits(m[4]) };
+  if (/put (?:it|them|that card|those cards) onto the battlefield/.test(rest)) return { ...base, count, toHand: 0, tapped: /onto the battlefield tapped/.test(rest) };
+  if (/put one (?:of them )?onto the battlefield( tapped)? and the other into your hand/.test(rest)) return { ...base, count: 1, toHand: count - 1, tapped: /onto the battlefield tapped/.test(rest) };
+  if (/put (?:it|them|that card|those cards) into your hand/.test(rest)) return { ...base, count: 0, toHand: count, tapped: false };
+  return null;
+}
+
+// "{2}, {T}, Sacrifice this land: Search your library for up to two basic land cards" (Myriad
+// Landscape, Wayfarer's Bauble, Expedition Map): { cost, tap, ramp }, used with spare mana.
+function parseSacSearch(text) {
+  const m = text.match(/^((?:\{[^T}][^}]*\})+), (\{T\}, )?Sacrifice this (?:land|artifact|creature|enchantment): (Search your library .*)$/im);
+  const ramp = m && parseLandSearch(m[3].toLowerCase());
+  const cost = ramp && parseCost(m[1].toUpperCase());
+  return ramp && !cost.x ? { cost, tap: !!m[2], ramp } : null;
+}
+
 function parseLandEffects(text, isSpell) {
   let landFromHand = null, ramp = null;
   for (const raw of text.split('\n')) {
@@ -677,20 +818,11 @@ function parseLandEffects(text, isSpell) {
     // Cavalier of Thorns: a land from the top few cards. Treated as a search, which it nearly always finds.
     const top = l.match(/reveal the top (\w+) cards of your library\. put a land card from among them onto the battlefield( tapped)?/);
     if (top && num(top[1]) >= 5) ramp = { types: ANY_COLOR, basicOnly: false, anyLand: true, count: 1, toHand: 0, tapped: !!top[2] };
-    const m = l.match(/search your library for (up to (one|two|three|four) |an? )(basic )?([a-z ]*?)(land )?cards?(?:,| and)([^.]*)/);
-    if (!m || (!m[5] && !typeBits(m[4]))) continue;
-    const count = m[2] ? num(m[2]) : 1;
-    const rest = m[6];
-    const types = typeBits(m[4]) || ANY_COLOR;
-    const base = { types, basicOnly: !!m[3], anyLand: !m[3] && !typeBits(m[4]) };
-    if (/put (?:it|them|that card|those cards) onto the battlefield/.test(rest)) {
-      ramp = { ...base, count, toHand: 0, tapped: /onto the battlefield tapped/.test(rest) };
-    } else if (/put one (?:of them )?onto the battlefield( tapped)? and the other into your hand/.test(rest)) {
-      ramp = { ...base, count: 1, toHand: count - 1, tapped: /onto the battlefield tapped/.test(rest) };
-    } else if (/put (?:it|them|that card|those cards) into your hand/.test(rest)) {
-      ramp = { ...base, count: 0, toHand: count, tapped: false };
-    }
+    ramp = parseLandSearch(l) || ramp;
   }
+  // Sakura-Tribe Elder: a free sacrifice, so it is used as soon as it enters.
+  const free = !isSpell && text.match(/^sacrifice this creature: (search your library .*)$/m);
+  if (free) ramp = parseLandSearch(free[1]) || ramp;
   // Harrow, Roiling Regrowth, Springbloom Druid: a land is sacrificed for it, so it nets one land fewer.
   if (ramp && /(?:^|\. |additional cost to cast this spell, )sacrifice a land\b|you may sacrifice a land\. if you do, search your library/m.test(text)) {
     if (ramp.count > 0) ramp.count--; else if (ramp.toHand > 0) ramp.toHand--;
@@ -724,6 +856,51 @@ function parseRitual(text, typeLine) {
   return m ? [...m[1].matchAll(/\{([wubrgc])\}/g)].map((x) => COLOR_BITS[x[1].toUpperCase()]) : null;
 }
 
+const manaOf = (c) => c.generic + c.pips.length + 2 * c.twobrid.length;
+const manaText = (c) => `${c.generic || !c.pips.length ? `{${c.generic}}` : ''}${c.pips.map((p) => `{${Object.keys(COLOR_BITS).filter((k) => p & COLOR_BITS[k]).join('/')}}`).join('')}`;
+
+// A cheaper cost, all mana, that the card is played for first: { kind, cost, delay }.
+//   warp: it leaves at the end of the turn and can be cast again later for its full cost
+//   impending, prototype: it stays, as an enchantment or a smaller creature
+//   evoke: only what it does on entering
+//   suspend: it resolves `delay` turns later
+//   other: "You may pay {1}{B} rather than pay this spell's mana cost"
+function parseAltCost(oracle, spell) {
+  const text = stripReminder(oracle || '');
+  const find = (kind, re) => { const m = text.match(re); return m && { kind, cost: parseCost(m[m.length - 1]), ...(kind === 'suspend' && { delay: Number(m[1]) }) }; };
+  const COST = '((?:\\{[^}]+\\})+)';
+  const alt = find('warp', new RegExp(`^Warp ${COST}`, 'm')) || find('impending', new RegExp(`^Impending \\d+—${COST}`, 'm'))
+    || find('evoke', new RegExp(`^Evoke ${COST}`, 'm')) || find('prototype', new RegExp(`^Prototype ${COST}`, 'm'))
+    || find('suspend', new RegExp(`^Suspend (\\d+)—${COST}`, 'm')) || find('other', new RegExp(`^You may pay ${COST} rather than pay this spell's mana cost\\.`, 'm'));
+  // Living End and Profane Tutor are there to be cast by other cards, so only cards that make
+  // mana (Lotus Bloom) are suspended when they have no mana cost.
+  if (alt && spell.noCost && !/^\{T\}.*: Add /m.test(text)) return null;
+  return alt && !alt.cost.x && (spell.noCost || manaOf(alt.cost) < manaOf(spell.cost)) ? alt : null;
+}
+
+// Medallions, Goblin Electromancer: "Black spells you cast cost {1} less to cast."
+//   [{ kind, amount }], kind as in spellKind().
+function parseReducers(text) {
+  const out = [];
+  for (const line of text.split('\n')) {
+    const m = line.match(/^((?:[a-z]+,? )*?spells?(?: and [a-z]+ spells)?) you cast( of the chosen type)? cost \{(\d+)\} less to cast(?:\.|$)/);
+    const each = line.match(/^each spell you cast that's ([a-z ]+) costs \{(\d+)\} less to cast(?:\.|$)/);
+    const kind = m ? spellKind(m[1] + (m[2] || '')) : each ? spellKind(each[1]) : 'unknown';
+    if (kind !== 'unknown') out.push({ kind, amount: Number(m ? m[3] : each[2]) });
+  }
+  return out;
+}
+
+// Cards drawn on each of your turns: Phyrexian Arena, Unholy Annex, Howling Mine.
+function parseTurnDraw(text) {
+  let n = 0;
+  for (const line of text.split('\n')) {
+    const m = line.match(/^at the beginning of (?:your|each player's) (?:upkeep|draw step|end step), (?:if this artifact is untapped, )?(?:(?:you|each player|that player) )?(?:lose \d+ life and )?draws? (a|an|one|two|three|seven)(?: additional)? cards?(?! if| for| unless)/);
+    if (m) n += num(m[1]);
+  }
+  return n;
+}
+
 function parseSpell(face, card) {
   const typeLine = face.type_line || card.type_line || '';
   const text = stripReminder(face.oracle_text || '').toLowerCase();
@@ -744,8 +921,24 @@ function parseSpell(face, card) {
     typeLine: /^changeling\b/im.test(face.oracle_text || '') ? `${typeLine} Changeling` : typeLine,
     costReduction: /this spell costs \{[x\d]+\} less to cast|costs \{[x\d]+\} less to cast for each|^(affinity for|convoke|delve|improvise)\b/m.test(text),
     extraCost: null, // { generic, pips, unlessType: [words], fromHand, sacrifice }
+    altCost: null, // a cheaper cost (see parseAltCost)
+    // Force of Will, Fierce Guardianship: usually cast without mana, so being able to pay for
+    // them says little about the lands. Pitch creatures (Solitude) do get cast for their mana.
+    free: !/\bCreature\b/.test(typeLine) && !/thirteen or more/.test(text)
+      && /rather than pay this spell's mana cost|you may cast this spell without paying its mana cost/.test(text.replace(/^you may pay (?:\{[^}]+\})+ rather than.*$/m, '')),
+    reduces: parseReducers(text), // makes other spells cheaper
+    turnDraw: parseTurnDraw(text), // extra cards each turn
+    search: parseSacSearch(stripReminder(face.oracle_text || '')), // Wayfarer's Bauble
+    tokens: parseTokens(text, /\b(Instant|Sorcery)\b/.test(typeLine)), // Landers, Clues
     treasure: parseTreasure(text, /\b(Instant|Sorcery)\b/.test(typeLine)),
-    extraLandDrops: num((text.match(/you may play (an|one|two|three) additional lands? on each of your turns/) || [])[1]),
+    extraLandDrops: num((text.match(/you may play (an|one|two|three) additional lands? on each of your turns/) || text.match(/^each player may play (an) additional land on each of their turns/m) || [])[1]),
+    // Explore, Summer Bloom: this turn only.
+    extraLandNow: num((text.match(/^(?:.*\. )?you may play (?:up to )?(an|one|two|three) additional lands? this turn/m) || [])[1]),
+    // Frantic Search, Peregrine Drake: "untap up to three lands".
+    untapsLands: num((text.match(/^(?:when this creature enters, |[^:"\n]*[.,] |)(?:you )?untap up to (two|three|four|five|six|seven) lands/m) || [])[1]),
+    anyColorLands: /^lands you control have "\{t\}: add one mana of any color\.?"/m.test(text), // Chromatic Lantern
+    creaturesTap: /^creatures you control have "\{t\}: add one mana of any color\.?"/m.test(text), // Cryptolith Rite
+    sacCost: null, // permanent types, one of which is sacrificed to cast it (Village Rites)
     leyline: /if [^.]+ is in your opening hand, you may begin the game with it on the battlefield/.test(text),
     grantTypes: grantedTypes(text),
     landToken: parseLandToken(text), // Overlord of the Hauntwoods' Everywhere
@@ -763,7 +956,12 @@ function parseSpell(face, card) {
     mana: null,
     notes,
   };
-  if (spell.noCost) notes.push("Has no mana cost, so the simulator never casts it");
+  if (spell.effect?.lookMana) { spell.effect.look = spell.cmc; delete spell.effect.lookMana; }
+  spell.altCost = parseAltCost(face.oracle_text, spell);
+  if (spell.noCost && !spell.altCost) notes.push("Has no mana cost, so the simulator never casts it");
+  if (spell.free) notes.push('Usually cast without paying its mana cost, so it is left out of the on-curve average');
+  const sac = text.match(/^as an additional cost to cast this spell, sacrifice an? ([a-z ]+)\.?$/m);
+  if (sac && !/\bland$|discard|\bpay\b/.test(sac[1])) spell.sacCost = sac[1].split(' or ').map((w) => w.split(' ').pop()).map((w) => (w === 'permanent' ? '' : w));
   if (/whenever a permanent you control enters tapped, untap it/.test(text)) notes.push('Its untap of permanents that enter tapped is not modelled');
   const { landFromHand, ramp } = parseLandEffects(text, /\b(Instant|Sorcery)\b/.test(typeLine));
   spell.landFromHand = landFromHand;
@@ -783,12 +981,20 @@ function parseSpell(face, card) {
     if (mode) spell.extraCost = { generic: mode.cost.generic, pips: mode.cost.pips, unlessType: null, fromHand: false, sacrifice: false };
   }
   if (spell.extraLandDrops && /you may play lands from your graveyard/.test(text)) notes.push('The extra land drop is modelled; playing lands from the graveyard is not');
-  // The turn we check "on curve": its mana value, plus any extra mana it asks for.
-  spell.curveTurn = spell.cmc + (spell.extraCost ? spell.extraCost.generic + spell.extraCost.pips.length : 0);
+  // Everflowing Chalice: kicked once, a {2} rock.
+  const chalice = /add \{c\} for each charge counter/.test(text) && text.match(/^multikicker \{(\d+)\}/m);
+  if (chalice) spell.extraCost = { generic: Number(chalice[1]), pips: [], unlessType: null, fromHand: false, sacrifice: false };
+  // The turn we check "on curve": its mana value, plus any extra mana it asks for and at least 1 for each X.
+  spell.curveTurn = spell.cmc + spell.cost.x + (spell.extraCost ? spell.extraCost.generic + spell.extraCost.pips.length : 0);
   // A domain spell is checked on turn 3, when three lands can have all five basic land types,
   // or on the turn its cheapest cost allows if that is later. Checking Leyline Binding on turn
   // 6 would say nothing about the land types a deck plays it for.
   if (spell.domain) spell.curveTurn = Math.min(spell.curveTurn, Math.max(3, spell.cmc - Math.min(spell.cost.generic, 5 * spell.domain)));
+  if (spell.altCost) {
+    const { kind, cost } = spell.altCost;
+    spell.curveTurn = manaOf(cost);
+    notes.push(`Checked on turn ${spell.curveTurn} for ${kind === 'other' ? 'its cheaper cost' : `its ${kind} cost`} ${manaText(cost)}${spell.noCost ? '' : '; the simulator casts it for that when it can\'t pay the full cost'}`);
+  } else if (spell.cost.x) notes.push('Cast for X of at least 1');
   if (spell.etbMana && !spell.isPermanent) notes.push('Its mana is added when it resolves and lasts until the end of the turn');
   if (spell.isPermanent) {
     const mana = parseManaAbilities(face.oracle_text || '', { selfName: face.name || card.name });
@@ -799,6 +1005,7 @@ function parseSpell(face, card) {
       if (bits.length) { mana.mask |= bits[0]; mana.extra = bits.slice(1); }
     }
     mana.mask |= mana.filtered || 0; // Signets
+    if (chalice) mana.mask |= COLOR_BITS.C;
     if (mana.chosenColor) mana.mask |= ANY_COLOR; // Coldsteel Heart: "one mana of the chosen color"
     if (mana.mask || mana.cond.length || mana.restricted.length) {
       // Rocks that enter tapped (Coldsteel Heart) wait a turn, like creatures.
@@ -826,7 +1033,7 @@ function parseSpell(face, card) {
   // extra mana when permanents are tapped for mana.
   if (/whenever (?:you tap|a player taps) an? [a-z ]+ for mana, (?:if [^,]+, )?(?:that player )?adds? (?:an additional|one mana)|if you tap a permanent for mana, it produces (?:twice|three times) as much/.test(text)) notes.push('The extra mana it adds when you tap a permanent for mana is not counted');
   // Medallions: "Black spells you cast cost {1} less to cast."
-  if (/^(?:[a-z]+ )*spells you cast cost \{\d+\} less to cast/m.test(text)) notes.push('Making your other spells cheaper is not modelled');
+  if (!spell.reduces.length && /^(?:[a-z]+ )*spells you cast cost \{\d+\} less to cast/m.test(text)) notes.push('Making your other spells cheaper is not modelled');
   if (spell.discardLand) notes.push('Cast only with a land card in hand to discard for it');
   // Mana sinks, used when the simulation runs with opts.manaSinks:
   // Offspring {N}: pay N more as it's cast for a 1/1 copy.
@@ -843,7 +1050,7 @@ function parseSpell(face, card) {
   if (tutor) spell.tutor = { count: num(tutor[1]) || Number(tutor[1]) || 1, maxMv: Number(tutor[3]), types: tutor[2].split(/,? (?:and\/or|or|and) |, /).map((w) => w.trim()).filter(Boolean) };
   spell.find = parseTutor(text, /\b(Instant|Sorcery)\b/.test(typeLine));
   if (spell.find?.byX && !spell.cost.x) spell.find = null;
-  if (!spell.find && !spell.ramp && /search (?:your|their) library for/.test(text) && !/cycling/.test(text)) notes.push("The simulator can't use its library search");
+  if (!spell.find && !spell.ramp && !spell.search && /(?<!may )search your library for/.test(text) && !/cycling/.test(text)) notes.push("The simulator can't use its library search");
   if (spell.find?.pact) notes.push('Used only to win on the spot, since its cost comes due next upkeep');
   if (/^imprint — when this artifact enters, you may exile a nonartifact, nonland card from your hand/m.test(text)) spell.imprint = true; // Chrome Mox
   // A combo piece that wins as it enters (Thassa's Oracle) is held for the winning turn.
@@ -892,7 +1099,7 @@ export function describeTutor(f) {
 export function normalizeCard(sc, count = 1) {
   const faces = sc.card_faces && sc.card_faces.length > 1 ? sc.card_faces : null;
   const doubleFaced = faces && (sc.layout === 'modal_dfc' || sc.layout === 'transform' || !sc.mana_cost && faces[0].mana_cost !== undefined);
-  const front = faces ? { ...faces[0], cmc: faces[0].cmc ?? sc.cmc } : sc;
+  const front = faces ? { ...faces[0], cmc: faces[0].cmc ?? (sc.layout === 'split' ? manaOf(parseCost(faces[0].mana_cost)) : sc.cmc) } : sc;
   const back = doubleFaced ? faces[1] : null;
   const frontIsLand = /\bLand\b/.test(front.type_line || sc.type_line || '');
   const def = {
@@ -924,12 +1131,12 @@ export function normalizeCard(sc, count = 1) {
     if (def.spell.mana) {
       def.producesManaNonLand = true;
       def.notes.push(...def.spell.mana.notes);
-    } else if (/^(?!\[?[+−–-]?\d+\]?: )[^"\n]*: add\b/im.test(stripReminder(front.oracle_text || ''))) {
+    } else if (!def.spell.creaturesTap && /^(?!\[?[+−–-]?\d+\]?: )[^"\n]*: add\b/im.test(stripReminder(front.oracle_text || ''))) {
       // Altars ("Sacrifice a creature: Add {C}{C}") and abilities that cost mana; not loyalty abilities.
       def.notes.push('Its mana ability needs another resource, so the simulator does not use it as a mana source');
     }
     // Abundant Growth, Chromatic Lantern, Esika: "Enchanted land has '{T}: Add one mana of any color.'"
-    if (/\b(?:has|have) [^"'\n]*["']\{t\}[^"']*: add\b/i.test(stripReminder(front.oracle_text || ''))) {
+    if (!def.spell.creaturesTap && !def.spell.anyColorLands && /\b(?:has|have) [^"'\n]*["']\{t\}[^"']*: add\b/i.test(stripReminder(front.oracle_text || ''))) {
       def.notes.push('The mana ability it gives other permanents is not modelled');
     }
     if (def.spell.domain) def.notes.push(`Domain makes it cheaper for each basic land type you control. The simulator applies that, and checks it on turn ${def.spell.curveTurn}`);
@@ -965,7 +1172,7 @@ export function isKeeper(land) {
 }
 
 // Every color a land can make for at least some spells (choices and fetches included).
-// Mana that only casts creatures or only instants/sorceries is left out unless asked for.
+// Mana that only casts some kinds of spells is left out unless asked for.
 export function landColors(L, { restricted = false } = {}) {
   let m = L.mask;
   for (const c of L.cond) m |= c.mask;
@@ -992,11 +1199,19 @@ export function landSummary(land) {
   else if (land.restricted.some((r) => r.life)) extras.push('colored mana costs life');
   if (land.restricted.some((r) => r.kind === 'creature')) extras.push('colors only for creatures');
   if (land.restricted.some((r) => r.kind === 'spell')) extras.push('colors only for instants/sorceries');
+  for (const r of land.restricted) if (r.kind && !['creature', 'spell', 'unknown'].includes(r.kind)) extras.push(`${r.extra ? `${r.extra.length + 1} mana` : 'colors'} only for ${r.kind.replaceAll('|', '/').replace(/\b(?=eldrazi|dragon|angel)\w/g, (c) => c.toUpperCase())} spells`);
   const perm = land.cond.find((c) => c.perm);
   if (perm) extras.push(`makes mana once you control ${/^[aeiou]/.test(perm.perm[0]) ? 'an' : 'a'} ${perm.perm[0]}`);
   const fed = land.cond.find((c) => c.source);
   if (fed) extras.push(fed.source & COLOR_BITS.C ? 'needs mana from another source' : 'colors need another source of them');
-  if (land.cond.some((c) => !c.perm && !c.source)) extras.push('second color needs the right land in play');
+  if (land.cond.some((c) => c.mirror)) extras.push('makes what your other lands make');
+  if (land.cond.some((c) => c.fresh)) extras.push('colors only the turn it enters');
+  if (land.cond.some((c) => c.artifacts)) extras.push('colors need an artifact');
+  if (land.cond.some((c) => c.tapOne)) extras.push('colors need a creature to tap');
+  if (land.openingHand) extras.push('starts in play when you are on the draw');
+  if (land.imprint) extras.push('makes {C}{C} with a big colorless card to exile');
+  if (land.search) extras.push('finds lands with spare mana');
+  if (land.cond.some((c) => !c.perm && !c.source && !c.mirror && !c.fresh && !c.artifacts && !c.tapOne)) extras.push('second color needs the right land in play');
   if (land.fetch) {
     const f = land.fetch;
     const untap = !f.tapped ? '' : f.untapAt ? ' (untaps with 4+ lands)' : f.untapIfBehold ? ` (untaps if you behold ${/^[aeiou]/.test(f.untapIfBehold) ? 'an' : 'a'} ${f.untapIfBehold[0].toUpperCase() + f.untapIfBehold.slice(1)})` : ', tapped';
