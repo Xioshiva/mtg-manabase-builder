@@ -393,7 +393,8 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
   const sweep = await landCountSweep({ cards, format }, [-2, -1, 0, 1, 2], { games: Math.min(games, 3000), sim, simOpts: curveOpts, comboOpts });
 
   // On the play against on the draw, whatever `play` says, and whether a land can go in each.
-  const playDraw = await playDrawReport({ cards, format }, {
+  // The commander formats leave this out.
+  const playDraw = format.commander ? null : await playDrawReport({ cards, format }, {
     games: Math.max(games, 4000), comboOpts, stays: (i) => !!cards[i].locked,
     onProgress: (stage) => onProgress({ stage }),
   }, sim);

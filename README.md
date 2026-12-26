@@ -10,7 +10,7 @@ Paste a Magic: The Gathering decklist, or a Moxfield or MTGTop8 deck link, and t
 6. **Gives your combo's odds by turn**. Name the pieces, and it plays your cantrips, tutors and rituals to assemble them, says how often the combo is done by each turn, and can pick the lands that get there soonest.
 7. **Builds on a budget**. Set the most your lands may cost, in euros or dollars, and it finds the best manabase that fits.
 8. **Lets you tune by hand**. On the Tune page you add and remove lands and see the odds, the combo and the price change at once.
-9. **Compares the play and the draw**, and says for each whether you can cut a land, and which one.
+9. **Compares the play and the draw**, and says for each whether you can cut a land, and which one (not for Commander and Duel Commander).
 
 Standard, Pioneer, Modern, Duel Commander, Commander and Limited (draft and sealed) are supported (see `public/lib/formats.js`).
 
@@ -181,7 +181,7 @@ node scripts/explain-cards.js                  # each card's rules text next to 
 
 ### Cutting a land
 
-The **Play or draw** section, on both pages, takes out one copy of each land in turn, puts a blank two-mana spell in its place and plays the same games again, once on the play and once on the draw.
+The **Play or draw** section, on both pages (not for Commander and Duel Commander), takes out one copy of each land in turn, puts a blank two-mana spell in its place and plays the same games again, once on the play and once on the draw.
 
 - **Which land**: the one whose loss hurts casting your spells the least, by the same score the land search uses. Lands within the margin of error of it are listed as about as good to cut. Surveil lands, locked lands, lands that make two or more mana and lands that do more than make mana are never picked.
 - **No**: the deck spends clearly less mana by turn 7 (more than 0.5% less, and more than twice the error).
