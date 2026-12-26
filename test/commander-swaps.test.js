@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { normalizeCard, isKeeper, landColors, basicLandDef } from '../public/lib/cards.js';
 import { isOfferable, isGoodDual, keepOwnDuals, WORTH_A_CARD, pairedGain } from '../public/lib/optimize.js';
 import { inlineSimulator } from '../public/lib/pool.js';
+import { createTuner, suggestSwaps } from '../public/lib/tune.js';
+import { parseDecklist, cardKey } from '../public/lib/decklist.js';
 import { getFormat } from '../public/lib/formats.js';
 import { card, spell } from './helpers.js';
 
@@ -52,4 +54,17 @@ test('a Pathway comes back for a slightly better dual, but not when it costs a p
   const [a, b] = await inlineSimulator.simulateMany(poor, [better, kept], { games: 2000, seed: 779 });
   assert.ok(pairedGain(a, b).gain > -WORTH_A_CARD);
   assert.equal(kept.reduce((x, y) => x + y), better.reduce((x, y) => x + y), 'the same number of cards');
+});
+
+test('Find swaps offers new duals to a deck that already plays more duals than it considers', async () => {
+  const sc = (name, type_line, extra = {}) => ({ name, type_line, mana_cost: '', cmc: 0, oracle_text: '', color_identity: ['U', 'R'], legalities: { commander: 'legal' }, ...extra });
+  const dual = (name) => sc(name, 'Land', { oracle_text: '{T}: Add {U} or {R}.' });
+  const bear = (name, mana_cost) => sc(name, 'Creature', { mana_cost, cmc: 2, power: '2', toughness: '2' });
+  const own = ['A', 'B', 'C', 'D'].map((x) => `Own Dual ${x}`);
+  const cards = [...own.map(dual), sc('Boss', 'Legendary Creature', { mana_cost: '{U}{R}', cmc: 2, power: '2', toughness: '2' }), bear('Blue', '{U}{U}'), bear('Red', '{R}{R}')];
+  const deck = parseDecklist(`Commander\n1 Boss\n\nDeck\n${own.map((n) => `1 ${n}`).join('\n')}\n16 Island\n16 Mountain\n32 Blue\n31 Red`);
+  const t = createTuner({ parsed: deck, cardData: new Map(cards.map((c) => [cardKey(c.name), c])), format: commander, extras: [dual('New Dual')] });
+  const swaps = await suggestSwaps(t, t.start, { games: 1000, quickGames: 200, pool: 4 }, inlineSimulator);
+  assert.equal(t.cards[swaps[0].to].name, 'New Dual');
+  assert.ok(swaps.every((s) => !own.includes(t.cards[s.from].name)), 'one good dual for another is not worth a card');
 });

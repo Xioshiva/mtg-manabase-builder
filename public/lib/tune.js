@@ -128,12 +128,12 @@ export async function suggestSwaps(tuner, counts, opts, sim) {
   const { format, colors } = tuner;
   const cards = withCounts(tuner, counts);
   const lands = landTotal(tuner, counts);
-  const allowed = (i) => counts[i] > 0 || isOfferable(cards[i].land, format);
-  const picks = limit === null ? pickCandidates(cards, colors, pool, allowed)
-    : pickOnBudget(cards, colors, pool, createBudget(cards, { limit, prices, owned }), lands, format.maxCopies).filter(allowed);
+  const room = (i) => cards[i].land.isBasic || (counts[i] < copyLimit(cards[i], format) && isOfferable(cards[i].land, format));
+  // Only lands with room for another copy take a place: a Commander deck's own duals would fill the pool.
+  const picks = limit === null ? pickCandidates(cards, colors, pool, room)
+    : pickOnBudget(cards, colors, pool, createBudget(cards, { limit, prices, owned }), lands, format.maxCopies).filter(room);
   const into = new Set(picks);
   cards.forEach((d, i) => { if (d.land && (d.basicColor ? colors.includes(d.basicColor) : counts[i] > 0)) into.add(i); });
-  const room = (i) => cards[i].land.isBasic || (counts[i] < copyLimit(cards[i], format) && isOfferable(cards[i].land, format));
 
   const cost = (c) => (prices ? landCost(tuner, c, prices, owned).total : 0);
   const now = cost(counts);
@@ -162,11 +162,12 @@ export async function suggestSwaps(tuner, counts, opts, sim) {
   const run = (list, n, seed) => sim.simulateMany(tuner.model, list.map((c) => playedCounts(tuner, c)), { ...simOpts, games: n, seed });
   onProgress(`Trying ${swaps.length} swaps`);
   // Screened on one set of games and checked on another, so a lucky swap doesn't pass.
-  const quick = (await run(swaps.map((s) => s.next), quickGames, 777)).map(score);
+  const [start, ...quick] = (await run([counts, ...swaps.map((s) => s.next)], quickGames, 777)).map(score);
   const ranked = swaps.map((s, k) => ({ ...s, quick: quick[k] })).sort((a, b) => b.quick - a.quick);
-  // Swaps that have to gain more get places of their own, so they don't crowd out the others.
+  // Swaps that have to gain more get places of their own, so they don't crowd out the others,
+  // and are only checked when the quick look shows at least half of it.
   const strict = (s) => over <= 0 && isGoodDual(cards[s.from].land, colors, format);
-  const top = [...ranked.filter((s) => !strict(s)).slice(0, confirm), ...ranked.filter(strict).slice(0, Math.ceil(confirm / 2))];
+  const top = [...ranked.filter((s) => !strict(s)).slice(0, confirm), ...ranked.filter((s) => strict(s) && s.quick - start >= WORTH_A_CARD / 2).slice(0, Math.ceil(confirm / 2))];
   onProgress(`Checking the best ${top.length}`);
   const [before, ...after] = await run([counts, ...top.map((s) => s.next)], games, 778);
   return top.map(({ from, to, cost: c }, k) => {
