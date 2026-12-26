@@ -55,6 +55,8 @@ After that, `node server.js` also answers on the standard web port (80), so http
 
 To load a deck, paste the list (Arena or MTGO export) in the Text tab, or paste a link to a public Moxfield deck or an MTGTop8 deck and click Import. Moxfield links work in the online version. Moxfield refuses the local one (error 403), so there its decks have to be pasted: use Export, then Copy for MTGA. The local page says so under the Import button and opens the box for it. Neither site lets web pages fetch decks directly, so the local server (or, online, a small Cloudflare function) fetches the deck for the page. That's why you open the app through `node server.js` instead of opening the HTML file. If a site refuses the request, export the list from it and paste it instead.
 
+MTGGoldfish blocks apps from reading its decks, so its links can't be imported directly. Paste one anyway and the page links to that deck's Arena export and opens the box, so you can copy the list and paste it. Its exports with card versions (`4 Opt <extended> [ELD] (F)`) are read too.
+
 ### Editing and saving a deck
 
 Once a deck is loaded, the Cards tab shows every card with its picture, grouped by type:
