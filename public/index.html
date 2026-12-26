@@ -110,23 +110,9 @@
       <p id="budgetHint" class="hint budget-hint">The budget covers the whole suggested manabase, or only new lands if you own yours. Prices are Scryfall's cheapest printings; basics are free.</p>
       <details id="comboBox" class="combo">
         <summary>Combo <span class="hint">how often it's done by each turn</span></summary>
-        <div class="combo-pick">
-          <select id="comboCard" aria-label="Card from your deck"></select>
-          <button type="button" class="secondary small" data-combo="and">Add piece</button>
-          <button type="button" class="secondary small" data-combo="or">Or this card</button>
-          <button type="button" class="secondary small" data-combo="new">Another combo</button>
-        </div>
-        <textarea id="combo" rows="3" spellcheck="false" aria-label="Combos, one per line" placeholder="Thassa's Oracle + Demonic Consultation / Tainted Pact"></textarea>
+        <div id="comboBuild" class="combo-build"></div>
         <div id="comboRead" class="hint combo-read" aria-live="polite"></div>
-        <details class="hint combo-help"><summary>More options for a piece</summary>
-          <ul>
-            <li><code>hand: Emrakul</code> only has to be in your hand, not cast (Show and Tell).</li>
-            <li><code>early: Deceiver Exarch</code> must have been in play since an earlier turn (creatures that have to tap).</li>
-            <li><code>now: Walking Ballista</code> must be cast on the winning turn.</li>
-            <li><code>{3}{G}</code> as a piece is extra mana you need on the winning turn.</li>
-          </ul>
-        </details>
-        <div class="controls">
+        <div class="controls" data-with-combo>
           <label class="wide">Turns to look at
             <select id="comboTurns"><option>6</option><option selected>8</option><option>10</option><option>12</option></select>
           </label>
@@ -137,6 +123,10 @@
             </select>
           </label>
         </div>
+        <details class="hint combo-help"><summary>Type it as text instead</summary>
+          <p>One combo per line, with <code>+</code> between pieces and <code>/</code> between cards that do the same job. Put <code>hand:</code>, <code>early:</code> or <code>now:</code> in front of a piece to change how it is used.</p>
+          <textarea id="combo" rows="3" spellcheck="false" aria-label="Combos, one per line" placeholder="Thassa's Oracle + Demonic Consultation / Tainted Pact"></textarea>
+        </details>
       </details>
       <div class="runbar">
         <span id="status" role="status"></span>

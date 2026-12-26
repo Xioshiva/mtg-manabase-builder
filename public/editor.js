@@ -6,7 +6,6 @@ import { picture } from './shared.js';
 import { normalizeCard } from './lib/cards.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const pips = (colors) => [...colors].map((c) => `<span class="pip ${c}">${c}</span>`).join('');
 
 const padlock = (shut) => `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 7h8a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z" fill="currentColor"/><path d="${shut ? 'M5 7V5a3 3 0 0 1 6 0v2' : 'M5 7V4.500a3 3 0 0 1 5.800-1'}" fill="none" stroke="currentColor" stroke-width="1.600"/></svg>`;
 
@@ -60,8 +59,8 @@ function section(title, entries, sectionName, cards, locks, notFound) {
 
 // deck: {commander, companion, main, sideboard, maybeboard}; cards: Map(cardKey -> Scryfall card);
 // locks: Set of cardKey (only lands in the main deck show as locked); notFound: Set of cardKey
-// Scryfall doesn't know. landOptions: entries from lands.js for the deck's colors, or null while loading.
-export function renderEditor(el, { deck, cards, locks, notFound = new Set(), formatName, landOptions, showAllLands, landsOpen = true }) {
+// Scryfall doesn't know.
+export function renderEditor(el, { deck, cards, locks, notFound = new Set() }) {
   const groups = new Map(GROUPS.map((g) => [g, []]));
   for (const e of deck.main) groups.get(groupOf(cards.get(cardKey(e.name)))).push(e);
   const total = deck.main.reduce((a, e) => a + e.count, 0);
@@ -76,25 +75,6 @@ export function renderEditor(el, { deck, cards, locks, notFound = new Set(), for
   html.push(section('Sideboard', deck.sideboard || [], 'sideboard', cards, locks, notFound));
   html.push(section('Maybeboard', deck.maybeboard || [], 'maybeboard', cards, locks, notFound));
 
-  if (landOptions === null) html.push('<h3>Dual lands</h3><p class="muted">Looking up the lands legal in ' + esc(formatName) + '…</p>');
-  else if (landOptions && landOptions.length) {
-    const inDeck = new Map(deck.main.map((e) => [cardKey(e.name), e.count]));
-    const shown = showAllLands ? landOptions : landOptions.slice(0, 12);
-    html.push(`<details class="duals"${landsOpen ? ' open' : ''}><summary><h3>Dual lands legal in ${esc(formatName)} for your colors <span class="muted">(${landOptions.length})</span></h3></summary>
-      <p class="hint tip">Best first. The number is how many your deck plays.</p>
-      <div class="tiles small">${shown.map((o) => {
-        const have = inDeck.get(cardKey(o.name.split(' // ')[0])) || 0;
-        const img = picture(o.card).src;
-        return `<div class="tile option${have ? ' have' : ''}" data-name="${esc(o.name)}">
-          <div class="art">${img ? `<img src="${esc(img)}" alt="${esc(o.name)}" loading="lazy" width="146" height="204">` : `<div class="noimg">${esc(o.name)}</div>`}
-          </div>
-          <div class="qty"><span class="n" title="${esc(o.name)}">${have || ''}</span><button class="secondary" data-act="add-land" aria-label="Add one ${esc(o.name)}">Add</button></div>
-          <div class="how">${pips(o.colors)} ${esc(o.how)}</div>
-        </div>`;
-      }).join('')}</div>
-      ${landOptions.length > shown.length ? `<button class="secondary more" data-act="more-lands">Show all ${landOptions.length}</button>` : ''}
-    </details>`);
-  }
   // The redraw replaces the button that was just pressed; put keyboard focus back on its twin.
   const at = el.contains(document.activeElement) && document.activeElement.dataset.act;
   const from = at && document.activeElement.closest('.tile')?.dataset;
@@ -105,7 +85,6 @@ export function renderEditor(el, { deck, cards, locks, notFound = new Set(), for
 
 // One listener for every button in the editor.
 export function bindEditor(el, handlers) {
-  el.addEventListener('toggle', (e) => { if (e.target.matches('details.duals')) handlers.landsToggled(e.target.open); }, true);
   el.addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-act]');
     if (!btn) return;
@@ -116,7 +95,5 @@ export function bindEditor(el, handlers) {
     if (act === 'inc') handlers.change(sectionName, name, 1);
     else if (act === 'dec') handlers.change(sectionName, name, -1);
     else if (act === 'lock') handlers.lock(name);
-    else if (act === 'add-land') handlers.change('main', name, 1);
-    else if (act === 'more-lands') handlers.moreLands();
   });
 }

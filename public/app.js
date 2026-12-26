@@ -7,6 +7,7 @@ import { createDeckStore } from './lib/deckstore.js';
 import { parseCombos, resolveCombos } from './lib/combo.js';
 import { parseBudget, formatMoney } from './lib/budget.js';
 import { landOptions, landsForColor } from './lib/lands.js';
+import { drawComboBox, MODE_TEXT } from './combo-box.js';
 import { renderEditor, bindEditor, isLandCard } from './editor.js';
 import { SAMPLE, getCards, cachedCards, notOnScryfall, deckColorsOf, legalLands, pricedLands, pct, esc, pips, THREADS, startPool, drawStrip, onPictures } from './shared.js';
 
@@ -106,11 +107,10 @@ function shortHints(r) {
     const picks = landsForColor(options, c).filter((o) => !inDeck.has(cardKey(o.name.split(' // ')[0]))).slice(0, 4);
     return picks.length ? `<li>Short on ${pips(c)} (${yours[c]} of ${r.sourcesNeeded.need[c]}): ${picks.map((o) => `${esc(o.name)} ${pips(o.colors)}`).join(', ')}</li>` : '';
   }).filter(Boolean);
-  return lines.length ? `<h3>Dual lands that would help</h3><ul class="notes">${lines.join('')}</ul><p class="muted">All legal in ${esc(r.format)}. Add them from the card view.</p>` : '';
+  return lines.length ? `<h3>Dual lands that would help</h3><ul class="notes">${lines.join('')}</ul><p class="muted">All legal in ${esc(r.format)}. Add them by name, above your cards.</p>` : '';
 }
 
 // What the simulator understood of the typed combos.
-const MODE_TEXT = { now: 'cast on the winning turn', any: 'cast any turn', early: 'in play a turn before', hand: 'only in hand', mana: 'on the winning turn' };
 function comboPieces(pieces) {
   return pieces.map((c) => c.pieces.map((p) => `<b>${p.names.map(esc).join(' or ')}</b> (${MODE_TEXT[p.mode]})`).join(' + ')).join('<br>');
 }
@@ -360,8 +360,6 @@ const state = {
   cards: new Map(), // cardKey -> Scryfall card
   locks: new Set(), // cardKey of lands the search must not change
   lands: { key: '', options: [] }, // legal duals for the deck's colors
-  showAllLands: false,
-  landsOpen: true,
 };
 const store = createDeckStore();
 let refreshId = 0;
@@ -410,46 +408,30 @@ function setCombo(text) {
   readCombo();
 }
 
-// Shows how the typed combo is understood, using the cards already looked up.
+// Draws the combo builder, using the cards already looked up.
 function readCombo() {
   const played = [...commandersOf(state.deck, FORMATS[$('format').value]), ...state.deck.main];
-  const names = played.filter((e) => !isBasicName(e.name));
-  const chosen = $('comboCard').value;
-  $('comboCard').innerHTML = names.length ? names.map((e) => e.name).sort((a, b) => a.localeCompare(b)).map((n) => `<option>${esc(n)}</option>`).join('') : '<option value="">Load a deck first</option>';
-  if (names.some((e) => e.name === chosen)) $('comboCard').value = chosen;
+  const list = played.map((e) => ({ name: e.name, count: e.count, card: state.cards.get(cardKey(e.name)) })).filter((e) => e.card)
+    .map((e) => ({ ...e, def: normalizeCard(e.card, e.count) }));
   const combos = parseCombos($('combo').value);
-  if (!combos.length) { $('comboRead').innerHTML = ''; return; }
-  const defs = played.map((e) => ({ e, c: state.cards.get(cardKey(e.name)) })).filter((x) => x.c).map((x) => normalizeCard(x.c, x.e.count));
-  if (!defs.length) return;
-  const { pieces, problems } = resolveCombos(combos, defs);
-  $('comboRead').innerHTML = comboPieces(pieces) + problems.map((p) => `<span class="bad">${esc(p)}</span>`).join('');
+  drawComboBox(list, combos.length && list.length ? resolveCombos(combos, list.map((e) => e.def)).problems : []);
 }
 
 $('combo').addEventListener('input', () => { readCombo(); saveWorkingDeck(); });
-$('comboBox').addEventListener('click', (e) => {
-  const how = e.target.dataset?.combo;
-  const card = $('comboCard').value;
-  if (!how || !card) return;
-  const text = $('combo').value.trimEnd();
-  const joint = { and: ' + ', or: ' / ', new: '\n' }[how];
-  $('combo').value = text ? text + joint + card : card;
-  readCombo();
-  saveWorkingDeck();
-});
 
 function drawEditor() {
   readCombo();
   $('intro').hidden = state.deck.main.length > 0;
   drawStrip(state.deck.main.map((e) => ({ ...e, card: state.cards.get(cardKey(e.name)) })).filter((e) => isBasicName(e.name) || isLandCard(e.card)));
   renderEditor($('editor'), {
-    deck: state.deck, cards: state.cards, locks: state.locks, notFound: notOnScryfall, formatName: FORMATS[$('format').value].name,
-    landOptions: state.lands.options, showAllLands: state.showAllLands, landsOpen: state.landsOpen,
+    deck: state.deck, cards: state.cards, locks: state.locks, notFound: notOnScryfall,
   });
 }
 
 onPictures(drawEditor);
 
-// Fetches card data for anything new, then the legal duals for the deck's colors.
+// Fetches card data for anything new, then the legal duals for the deck's colors, which the
+// results suggest from when a color is short of sources.
 // Locks stay set when a land leaves the deck, so taking the last copy out and putting
 // it back keeps the lock; only locked lands still in the main deck are used.
 async function refresh() {
@@ -473,19 +455,16 @@ async function refresh() {
   const colors = deckColorsOf([...d.main, ...d.commander], state.cards);
   const key = `${format.id}-${colors.join('')}`;
   if (key === state.lands.key) return;
-  if (colors.length < 2) { state.lands = { key, options: [] }; drawEditor(); return; }
+  if (colors.length < 2) { state.lands = { key, options: [] }; return; }
   const entry = { key, options: null };
   state.lands = entry;
-  drawEditor();
   try {
     entry.options = landOptions(await legalLands(format, colors), colors, format);
-  } catch (err) {
+  } catch {
     // An empty key makes the next refresh try again.
     entry.options = [];
     entry.key = '';
-    if (state.lands === entry) setStatus(`Couldn't look up the lands legal in ${format.name} (${err.message}).`);
   }
-  if (state.lands === entry) drawEditor();
 }
 
 function setDeckText(text) {
@@ -523,8 +502,6 @@ bindEditor($('editor'), {
     saveWorkingDeck();
     drawEditor();
   },
-  moreLands() { state.showAllLands = true; drawEditor(); },
-  landsToggled(open) { state.landsOpen = open; },
 });
 
 $('viewCards').addEventListener('click', () => showView('cards'));

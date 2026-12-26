@@ -134,7 +134,8 @@ export const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '
 export const pips = (colors) => [...colors].map((c) => `<span class="pip ${c}">${c}</span>`).join('');
 
 // ---- Card pictures: each card's original printing ----
-const ORIGINALS_KEY = 'manabase-originals-v1';
+const ORIGINALS_KEY = 'manabase-originals-v2'; // v2 is English only
+try { localStorage.removeItem('manabase-originals-v1'); } catch {}
 let originals = {}; // cardKey -> { src, artist }, or null for a card that keeps Scryfall's usual picture
 try { originals = JSON.parse(localStorage.getItem(ORIGINALS_KEY)) ?? {}; } catch {}
 const wanted = new Set(); // names to look up
