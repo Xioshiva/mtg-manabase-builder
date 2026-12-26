@@ -4,6 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Manabase Builder</title>
+  <meta name="description" content="Free Magic: The Gathering tool: paste a decklist to get a land count and color split, checked in thousands of simulated games.">
+  <meta property="og:title" content="Manabase Builder">
+  <meta property="og:description" content="Paste a Magic: The Gathering decklist to get a land count and color split, checked in thousands of simulated games.">
   <meta name="theme-color" content="#12302e">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://cards.scryfall.io">
@@ -54,7 +57,12 @@
             <button id="viewCards" role="tab" aria-controls="cardsView" aria-selected="true">Cards</button>
             <button id="viewText" role="tab" aria-controls="textView" aria-selected="false">Text</button>
           </div>
-          <span><button id="downloadDeck" class="quiet">Download .txt</button> <button id="sample" class="quiet">Load sample deck</button></span>
+          <span><button id="shareDeck" class="quiet">Share deck</button> <button id="downloadDeck" class="quiet">Download .txt</button> <button id="sample" class="quiet">Load sample deck</button></span>
+        </div>
+        <div id="shareBox" class="share" hidden>
+          <label for="shareLink">Link to this deck</label>
+          <div class="row"><input id="shareLink" type="text" readonly aria-describedby="shareStatus"></div>
+          <p id="shareStatus" class="hint import-status" role="status"></p>
         </div>
         <div id="cardsView" role="tabpanel" aria-labelledby="viewCards">
           <div class="row addcard">
@@ -140,5 +148,6 @@
   </main>
   <footer>Card data, images and mana symbols from <a href="https://scryfall.com" target="_blank" rel="noopener">Scryfall</a>. Mana symbols are © Wizards of the Coast, which this site isn't affiliated with.</footer>
   <script type="module" src="app.js"></script>
+  <script type="module" src="visits.js"></script>
 </body>
 </html>

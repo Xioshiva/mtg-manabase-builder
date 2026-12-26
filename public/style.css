@@ -130,6 +130,8 @@ button.small[aria-pressed="true"] { background: var(--accent); color: var(--on-a
 .sources-in { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px 24px; padding-bottom: 20px; margin-bottom: 20px; border-bottom: 1px solid var(--border); }
 .sources-in .row { margin-top: 4px; }
 .deckhead { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
+.share { max-width: 620px; margin-bottom: 16px; }
+.share .row { margin-top: 4px; }
 .tabs { display: flex; }
 .tabs button { background: transparent; color: var(--accent); border-color: var(--edge); border-radius: 0; }
 .tabs button:first-child { border-radius: 4px 0 0 4px; }

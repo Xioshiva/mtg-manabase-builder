@@ -39,6 +39,8 @@ The app also runs on Cloudflare's free plan. Cloudflare only sends the pages and
 
 After that, every change merged into `main` is published by itself. Requests for the pages are free and unlimited. Deck link imports count toward the free plan's 100,000 requests a day. To try the online version on your own computer, run `npx wrangler dev`.
 
+Visits are counted with [Cloudflare Web Analytics](https://developers.cloudflare.com/web-analytics/), which is free and uses no cookies. The token in `public/visits.js` says which site the visits belong to, and nothing is counted while it is empty. Only the address in that file counts, so the local version doesn't. For your own copy, add your site under Web Analytics in the Cloudflare dashboard, then put its token and address there.
+
 ### Open it at http://manabuilder
 
 To open the app by name instead of localhost:5173, set the name up once:
@@ -63,6 +65,7 @@ Once a deck is loaded, the Cards tab shows every card with its picture, grouped 
 - **Use these lands in my list**, under the suggested manabase, swaps your lands for the suggested ones. It asks first if you changed the deck after the analysis.
 - **Sideboard, Companion and Maybeboard** sections from your list are shown under the main deck and kept when the list is rewritten. Only the main deck (and commander) is simulated.
 - **Save** keeps the deck, its format and its locked lands in this browser under the name you give it. Open it again from the Saved decks menu. **Download .txt** saves the list as a file.
+- **Share deck** makes a link that opens the deck, with its name, format and combo, for anyone. The whole deck is inside the link, so nothing is stored online and the link never expires; later changes to the deck need a new link. Opening one first puts the deck you had in the editor among your saved decks, if it wasn't saved. Links made in the local version open the online one.
 
 ### Tuning by hand
 
@@ -283,6 +286,7 @@ These mana pieces, common in Commander, are understood in every format:
 ```
 public/lib/decklist.js   parse, edit and write decklists
 public/lib/deckstore.js  saved decks (browser storage)
+public/lib/sharelink.js  links that carry a deck
 public/lib/lands.js      the legal lands worth offering for a deck's colors
 public/lib/scryfall.js   Scryfall API (collection lookup, legal land search)
 public/lib/moxfield.js   Moxfield deck import (fetched through server.js or worker.js)
@@ -305,6 +309,7 @@ public/play-draw.js      draws the play or draw section on both pages
 public/shared.js         card data, prices and simulation threads for both pages
 public/editor.js         the card view of the deck (+/−, locks)
 public/combo-box.js      picking a combo from the deck's cards, on both pages
+public/visits.js         counts visits to the online version (Cloudflare Web Analytics)
 public/sim-worker.js     one simulation thread for the web page
 cli.js, server.js        command line tool and static server
 worker.js                deck link import for the online version
