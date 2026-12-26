@@ -12,6 +12,7 @@ import { priceOf, parseBudget, formatMoney } from './lib/budget.js';
 import { createDeckStore } from './lib/deckstore.js';
 import { createTuner, toNames, fromNames, landTotal, missing, sourceCheck, landCost, readCombo, playVersion, verdict, suggestSwaps, toDeck, playedCounts } from './lib/tune.js';
 import { drawComboBox } from './combo-box.js';
+import { commanderTables } from './commander-odds.js';
 import { SAMPLE, getCards, addToCache, deckColorsOf, everyLand, pct, esc, pips, startPool, drawStrip, picture, onPictures, change } from './shared.js';
 import { playAndDraw, findCut } from './lib/playdraw.js';
 import { playDrawTable, cutCards } from './play-draw.js';
@@ -41,7 +42,7 @@ let pool = null;
 let loadId = 0;
 let runId = 0;
 let swapList = [];
-const results = new Map(); // settings + counts -> { curve, combo }
+const results = new Map(); // settings + counts -> { curve, combo, commanders }
 
 const money = (x) => formatMoney(x, $('currency').value);
 const prices = () => ({ ...ownPrices, ...(lands?.prices ?? {}) });
@@ -378,6 +379,7 @@ function drawOdds(a, b, isSame) {
   $('odds').innerHTML = `<p>${calls}</p><div class="kpis">${tiles.map(([label, get, isPct, low]) => `<div class="kpi">
       <div class="l">${label}</div><div class="v">${isPct ? pct(get(a.curve)) : get(a.curve).toFixed(1)}</div>
       ${isSame ? '' : `<div class="d">${change(get(a.curve), get(b.curve), isPct, low)}</div>`}</div>`).join('')}</div>
+    ${a.commanders ? commanderTables(a.commanders, isSame ? null : b.commanders, { title: 'Castable', asChange: true, onlyOne: tuner.format.oneCommanderCast }) : ''}
     ${a.combo ? comboTable(a.combo.combo, b.combo?.combo, isSame) : ''}`;
   $('peek').hidden = false;
   $('peek').innerHTML = `<b>${pct(a.curve.castOnCurve)}</b> on curve ${isSame ? '' : change(a.curve.castOnCurve, b.curve.castOnCurve, true)}${a.combo ? ` <b>${pct(a.combo.combo.turns.at(-1).win)}</b> combo` : ''}`;
