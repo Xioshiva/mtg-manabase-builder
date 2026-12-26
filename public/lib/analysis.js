@@ -4,7 +4,7 @@ import { COLOR_ORDER, COLOR_BITS, colorsToMask } from './mana.js';
 import { colorDemand } from './sim.js';
 import { inlineSimulator } from './pool.js';
 import { deckStats, recommendLandCount, sourcesNeeded, countSources, splitBasics, ensureBasics, sourceFloor } from './recommend.js';
-import { optimizeLands, landCountSweep, pickCandidates, pickOnBudget, isOfferable, pairedGain } from './optimize.js';
+import { optimizeLands, landCountSweep, pickCandidates, pickOnBudget, isOfferable, pairedGain, keepOwnDuals } from './optimize.js';
 import { createBudget, fillWithin, cutToFit, priceOf, formatMoney } from './budget.js';
 import { cardKey } from './decklist.js';
 import { parseCombos, resolveCombos } from './combo.js';
@@ -147,7 +147,8 @@ export function lockedLandIndexes(cards, names) {
 // 'build' throws the lands away and starts from basics at the recommended count.
 // candidateCards: extra Scryfall land cards the optimizer may use.
 // keepUtility: in 'analyze' mode, lands that do more than make mana (creature lands,
-// card draw, graveyard hate, ...) and surveil lands stay as they are, since the simulator can't value that.
+// card draw, graveyard hate, ...), surveil lands and lands that make two or more mana stay as they
+// are, since the score can't value that. See isKeeper.
 // lockedLands: names of lands the user locked; they keep their decklist counts in both
 // modes and the search never swaps them.
 // combo: { text, turns, optimize }: also simulate how fast the deck completes a combo (see
@@ -349,7 +350,12 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
       if (total(scratch) === landCount) starts.push(scratch);
     }
     const found = [];
-    for (const list of starts) found.push((await search(list)).cards.map((d) => d.count));
+    for (const list of starts) {
+      const counts = (await search(list)).cards.map((d) => d.count);
+      found.push(mode === 'build' || !currentLands ? counts : await keepOwnDuals(base, ownCounts, counts, {
+        deckColors: colors, games: Math.max(games, 4000), sim, simOpts, floor: sourceFloor(format, need.need), budget,
+      }));
+    }
     onProgress({ stage: 'Checking the suggested manabase' });
     const check = (opts) => sim.simulateMany(base, found, { ...opts, games: Math.max(games, 4000) });
     const checked = await check(simOpts);

@@ -3,7 +3,7 @@
 // up as the difference it makes and not as luck.
 import { buildModel, deckColors } from './analysis.js';
 import { ensureBasics, countSources, sourcesNeeded, recommendLandCount, deckStats, sourceFloor, keepsFloor } from './recommend.js';
-import { fillerSpell, isOfferable, pairedGain, pickCandidates, pickOnBudget } from './optimize.js';
+import { fillerSpell, isOfferable, isGoodDual, WORTH_A_CARD, pairedGain, pickCandidates, pickOnBudget } from './optimize.js';
 import { createBudget, priceOf } from './budget.js';
 import { deckSlots, landsWanted, score } from './sim.js';
 import { parseCombos, resolveCombos } from './combo.js';
@@ -115,8 +115,9 @@ export function verdict(a, b) {
 // The best single swaps of one land for another, best first:
 // [{ from, to, gain, clear, cost, shown, helps, hurts }], with indexes into tuner.cards. cost is
 // the change in price, shown the change in the headline number, helps and hurts the spells it
-// changes the most (see spellChanges). Surveil lands and lands that do more than make mana are
-// never swapped out, and lands with a drawback the simulator doesn't play are never swapped in.
+// changes the most (see spellChanges). Surveil lands, lands that make two or more mana and lands
+// that do more than make mana are never swapped out, a single-copy deck's good duals only for a
+// gain worth a card, and lands with a drawback the simulator doesn't play are never swapped in.
 // locked: cardKeys of lands that must stay.
 // limit, prices, owned: only swaps that fit the budget. Over the budget already, only swaps that
 // save real money, however they score.
@@ -162,13 +163,17 @@ export async function suggestSwaps(tuner, counts, opts, sim) {
   onProgress(`Trying ${swaps.length} swaps`);
   // Screened on one set of games and checked on another, so a lucky swap doesn't pass.
   const quick = (await run(swaps.map((s) => s.next), quickGames, 777)).map(score);
-  const top = swaps.map((s, k) => ({ ...s, quick: quick[k] })).sort((a, b) => b.quick - a.quick).slice(0, confirm);
+  const ranked = swaps.map((s, k) => ({ ...s, quick: quick[k] })).sort((a, b) => b.quick - a.quick);
+  // Swaps that have to gain more get places of their own, so they don't crowd out the others.
+  const strict = (s) => over <= 0 && isGoodDual(cards[s.from].land, colors, format);
+  const top = [...ranked.filter((s) => !strict(s)).slice(0, confirm), ...ranked.filter(strict).slice(0, Math.ceil(confirm / 2))];
   onProgress(`Checking the best ${top.length}`);
   const [before, ...after] = await run([counts, ...top.map((s) => s.next)], games, 778);
   return top.map(({ from, to, cost: c }, k) => {
     const { gain } = pairedGain(before, after[k]);
     return { from, to, cost: c, gain, clear: verdict(before, after[k]) === 'better', shown: headline(after[k]) - headline(before), ...spellChanges(before, after[k]) };
-  }).sort((a, b) => b.gain - a.gain).slice(0, show);
+  }).filter((s) => !strict(s) || s.gain >= WORTH_A_CARD)
+    .sort((a, b) => b.gain - a.gain).slice(0, show);
 }
 
 // The spell a swap makes castable on curve more often, and the one it costs the most, as

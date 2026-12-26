@@ -174,7 +174,7 @@ function render(r) {
       ${sug ? `<div><h3>Suggested, ${count(sug.lands)} lands</h3>${landTable(sug.lands, r.budget?.currency, cur?.lands)}
         ${landChangesText(sug, cur)}
         ${sug.locked && sug.locked.length ? `<p class="muted">Kept as you locked them: ${sug.locked.map(esc).join(', ')}.</p>` : ''}
-        ${sug.kept && sug.kept.length ? `<p class="muted">Kept as they are because they surveil or do more than make mana, which the odds leave out: ${sug.kept.map(esc).join(', ')}.</p>` : ''}
+        ${sug.kept && sug.kept.length ? `<p class="muted">Kept as they are because they surveil, make two or more mana or do more than make mana, which the odds don't show: ${sug.kept.map(esc).join(', ')}.</p>` : ''}
         <button id="applySuggested">Use these lands in my list</button>
         <details class="astext"><summary>Show as text to copy</summary><div class="landlist" id="landlist">${sug.lands.map((l) => `${l.count} ${esc(l.name.split(' // ')[0])}`).join('\n')}</div></details>
       </div>` : ''}

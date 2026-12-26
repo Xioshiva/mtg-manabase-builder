@@ -35,7 +35,7 @@ const REASON = {
 // cut: { play, draw } from findCut. lands: how many the deck plays. name(x): the name of a land
 // in it. buttons: offer to take the land out (data-cut has its name).
 export function cutCards(cut, { lands, name = (x) => x, buttons = false }) {
-  if (!cut.play) return '<p>Every land in this list stays: they surveil, do more than make mana, or are locked.</p>';
+  if (!cut.play) return '<p>Every land in this list stays: they surveil, make two or more mana, do more than make mana, or are locked.</p>';
   const side = (c, where) => {
     const [cls, text] = ANSWER[c.answer];
     const land = name(c.cut);

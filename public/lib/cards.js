@@ -210,6 +210,11 @@ export function parseManaAbilities(text, { selfName = null } = {}) {
       out.notes.push('Its mana that depends on your graveyard is not counted');
       continue;
     }
+    // Plaza of Harmony, Gond Gate: colors that need a Gate in play.
+    if (/any (?:type|color) that a gate you control could produce/.test(l)) {
+      out.notes.push('Its mana that depends on your Gates is not counted');
+      continue;
+    }
     // Plaza of Heroes: "any color among legendary permanents you control".
     const legendary = /any color among legendary permanents you control/.test(l);
     if (legendary) out.notes.push('Counted as any color once a legendary permanent is out');
@@ -319,7 +324,7 @@ const UNPLAYED_CATCH = [
   /return this land to its owner's hand/, // Undiscovered Paradise
   /opponent gains control of this land/, // Rainbow Vale
   /unless any player pays/, // Rhystic Cave
-  /color that a gate you control could produce/, // Gond Gate
+  /(?:type|color) that a gate you control could produce/, // Gond Gate, Plaza of Harmony
   /add one mana of any color among|choose a color of a permanent you control/, // Plaza of Heroes, Meteor Crater
   /color chosen as you drafted|of the circled colors/, // Paliano, Cryptic Spires
   /mana abilities of this land cost/, // Thran Portal
@@ -1172,10 +1177,17 @@ export function isBasicName(name) {
   return Object.values(BASIC_BY_COLOR).includes(name);
 }
 
-// Lands the searches never take out unless asked to: the ones that do more than make mana, and
-// surveil lands, because what surveil is worth later in the game isn't in any of the numbers.
+// Whether one tap can make two or more mana (Ancient Tomb, City of Traitors, Eldrazi Temple).
+export function makesExtraMana(land) {
+  return land.extra?.length > 0 || land.restricted.some((r) => r.extra?.length > 0);
+}
+
+// Lands the searches never take out unless asked to: the ones that do more than make mana,
+// surveil lands, because what surveil is worth later in the game isn't in any of the numbers, and
+// lands that make two or more mana, because the score asks whether a spell can be cast on its own
+// turn and gives next to nothing for casting it a turn early.
 export function isKeeper(land) {
-  return land.utility || land.surveil > 0;
+  return land.utility || land.surveil > 0 || makesExtraMana(land);
 }
 
 // Every color a land can make for at least some spells (choices and fetches included).

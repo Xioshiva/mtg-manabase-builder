@@ -117,7 +117,7 @@ if (r.budget) {
   const value = (s) => pct(s.combo ? s.combo.turns.at(-1).win : s.castOnCurve).trim();
   console.log(u ? `${u.yours ? 'Your own lands stay ahead' : 'With no limit'}: ${m(u.cost)} for ${value(u.got)} instead of ${value(u.had)}${u.got.combo ? ' (combo done by the last turn)' : ' castable on curve'}: ${u.lands.map((l) => `${l.count} ${l.name}`).join(', ')}` : 'More money would not clearly help.');
 }
-if (r.suggested?.kept.length) console.log(`  kept as they are (they surveil or do more than make mana; --swap-utility lets the search replace them): ${r.suggested.kept.join(', ')}`);
+if (r.suggested?.kept.length) console.log(`  kept as they are (they surveil, make two or more mana or do more than make mana; --swap-utility lets the search replace them): ${r.suggested.kept.join(', ')}`);
 const main = r.suggested || r.current;
 console.log(`\n${main.sim.games} games per manabase; ± is the 95% margin of error.`);
 console.log('\nOn-curve castability (when held on its turn):');
@@ -129,6 +129,6 @@ for (const [side, where] of [['play', 'on the play'], ['draw', 'on the draw']]) 
   const s = r.playDraw.sides[side].curve, c = r.playDraw.cut[side];
   const pts = (get, k = 100) => { const d = (get(c.after.curve) - get(c.before.curve)) * k; return (d >= 0 ? '+' : '') + d.toFixed(k === 1 ? 2 : 1); };
   console.log(`  ${where}: on curve ${pct(s.castOnCurve)} · 4th land T4 ${pct(s.turns[3].hitLandDrop)} · mana by T7 ${s.manaSpent.toFixed(1)} · flood ${pct(s.floodRate)}`);
-  console.log(c ? `    cut a land? ${{ yes: 'yes', close: 'close call', no: 'no' }[c.answer]}, best cut ${c.cut}: on curve ${pts((x) => x.castOnCurve)} pts, mana by T7 ${pts((x) => x.manaSpent, 1)}${c.others.length ? `; about as good: ${c.others.join(', ')}` : ''}` : '    every land stays (they surveil, do more than make mana, or are locked)');
+  console.log(c ? `    cut a land? ${{ yes: 'yes', close: 'close call', no: 'no' }[c.answer]}, best cut ${c.cut}: on curve ${pts((x) => x.castOnCurve)} pts, mana by T7 ${pts((x) => x.manaSpent, 1)}${c.others.length ? `; about as good: ${c.others.join(', ')}` : ''}` : '    every land stays (they surveil, make two or more mana, do more than make mana, or are locked)');
 }
 if (r.drawSpells.length) console.log('\nDraw spells: ' + r.drawSpells.map((d) => `${d.name} (${d.effect})`).join('; '));

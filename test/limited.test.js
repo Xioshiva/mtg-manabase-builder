@@ -77,10 +77,9 @@ test('Cryptic Spires makes the two colors the other lands are shortest of', () =
   assert.deepEqual([countSources(m.cards).R, countSources(m.cards).B], [7, 3]);
 });
 
-test('Forbidden Orchard is only offered in Commander', () => {
+test('Forbidden Orchard is never offered', () => {
   const orchard = normalizeCard(cards.get('forbidden orchard'), 1).land;
-  assert.equal(isOfferable(orchard, limited), false);
-  assert.equal(isOfferable(orchard, getFormat('commander')), true);
+  for (const id of ['limited', 'modern', 'duel', 'commander']) assert.equal(isOfferable(orchard, getFormat(id)), false, id);
 });
 
 test('cards move between the deck and the rest of the pool; basics come and go', () => {
