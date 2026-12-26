@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { simulate, deckSlots, reslot, score } from '../public/lib/sim.js';
 import { normalizeCard, basicLandDef, describeEffect, canFind } from '../public/lib/cards.js';
-import { parseCombos, resolveCombos, payAll } from '../public/lib/combo.js';
+import { parseCombos, resolveCombos, payAll, formatCombos, readMana, manaText } from '../public/lib/combo.js';
 import { parseCost } from '../public/lib/mana.js';
 import { FORMATS } from '../public/lib/formats.js';
 
@@ -179,4 +179,18 @@ test('Karoo returns a land, like Simic Growth Chamber', () => {
   const L = normalizeCard({ name: 'Karoo', type_line: 'Land', oracle_text: "This land enters tapped.\nWhen this land enters, sacrifice it unless you return an untapped Plains you control to its owner's hand.\n{T}: Add {C}{W}." }, 1).land;
   assert.ok(L.bounce);
   assert.equal(L.etb, 'tapped');
+});
+
+test('combos survive a trip through the builder: text, pieces, text', () => {
+  const text = "Thassa's Oracle + Demonic Consultation / Tainted Pact\nearly: Deceiver Exarch / Pestermite + Splinter Twin\nShow and Tell + hand: Emrakul, the Aeons Torn + {3}{G}\nFire + now: Walking Ballista";
+  assert.equal(formatCombos(parseCombos(text)), text);
+});
+
+test('extra mana can be written short or with braces', () => {
+  assert.equal(readMana('3g'), '{3}{G}');
+  assert.equal(readMana(' {10}{U/R} '), '{10}{U/R}');
+  assert.equal(readMana(''), '');
+  assert.equal(readMana('three'), null);
+  assert.equal(manaText('{3}{G}'), '3G');
+  assert.equal(readMana(manaText('{3}{U/R}{G}')), '{3}{U/R}{G}');
 });

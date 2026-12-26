@@ -11,6 +11,7 @@ import { landOptions } from './lib/lands.js';
 import { priceOf, parseBudget, formatMoney } from './lib/budget.js';
 import { createDeckStore } from './lib/deckstore.js';
 import { createTuner, toNames, fromNames, landTotal, missing, sourceCheck, landCost, readCombo, playVersion, verdict, suggestSwaps, toDeck } from './lib/tune.js';
+import { drawComboBox } from './combo-box.js';
 import { SAMPLE, getCards, addToCache, deckColorsOf, everyLand, pct, esc, pips, startPool, drawStrip, picture, onPictures } from './shared.js';
 
 const $ = (id) => document.getElementById(id);
@@ -267,11 +268,11 @@ function drawCost(priceList) {
   $('cost').innerHTML = `<p>${what} <b class="${limit === null ? '' : c.total <= limit ? 'ok' : 'bad'}">${money(c.total)}</b>${limit === null ? '' : c.total <= limit ? `, ${money(limit - c.total)} under your budget` : `, <b>${money(c.total - limit)} over</b> your budget`}.${c.unpriced.length ? ` <span class="muted">No price for ${esc(c.unpriced.map(front).join(', '))}.</span>` : ''}</p>`;
 }
 
-const MODE_TEXT = { now: 'cast on the winning turn', any: 'cast any turn', early: 'in play a turn before', hand: 'only in hand', mana: 'on the winning turn' };
 function drawCombo() {
   const r = tuner && readCombo(tuner, counts, $('combo').value);
   $('goalLabel').hidden = !r?.lines.length;
-  $('comboRead').innerHTML = r ? r.pieces.map((c) => c.pieces.map((p) => `<b>${p.names.map(esc).join(' or ')}</b> (${MODE_TEXT[p.mode]})`).join(' + ')).join('<br>') + r.problems.map((p) => `<span class="bad">${esc(p)}</span>`).join('') : '';
+  const list = tuner ? tuner.cards.map((def, i) => ({ name: def.name, def, card: cards.get(cardKey(def.name)), count: counts[i] })).filter((e) => e.count && e.card) : [];
+  drawComboBox(list, r?.problems);
 }
 
 // ---- Playing the games ----
@@ -534,7 +535,7 @@ function showPreview() {
   $('preview').style.left = `${Math.min(box.right + 16, innerWidth - 260)}px`;
   $('preview').style.top = `${Math.max(8, Math.min(box.top - 60, innerHeight - 350))}px`;
 }
-onPictures(() => { drawBench(); showPreview(); });
+onPictures(() => { drawBench(); drawCombo(); showPreview(); });
 
 // The Build page changed the deck in another tab, or the Back button brought this page back.
 let reloading = null;
