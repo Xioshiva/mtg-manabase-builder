@@ -73,7 +73,7 @@ footer { padding-block: 28px 40px; font-size: 15px; }
 
 /* Layout */
 main { padding-top: 20px; }
-.build main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; grid-template-areas: 'deck rail' 'results rail'; grid-template-rows: auto 1fr; gap: 0 20px; align-items: start; }
+.build main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; grid-template-areas: 'results rail' 'deck rail'; grid-template-rows: auto 1fr; gap: 0 20px; align-items: start; }
 .deck { grid-area: deck; } .rail { grid-area: rail; } #results { grid-area: results; min-width: 0; scroll-margin-top: 12px; }
 .panel { background: var(--panel); border-radius: 6px; padding: 22px 24px; margin: 0 0 20px; min-width: 0; }
 .rail { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow: auto; overscroll-behavior: contain; padding-bottom: 0; scrollbar-width: thin; }
@@ -81,6 +81,8 @@ main { padding-top: 20px; }
 .notice h2 { font-size: 22px; margin-bottom: 8px; }
 .intro { font: 600 26px/1.2 var(--display); max-width: 30em; margin-bottom: 10px; }
 #intro { margin-bottom: 20px; }
+.format select { display: block; width: 100%; margin-top: 4px; }
+.options { margin-top: 16px; }
 
 /* Controls */
 label { display: block; font-weight: 700; font-size: 16px; }
@@ -129,7 +131,7 @@ button.inline { padding: 0; min-height: 0; }
 .pip.G { background: var(--G); --g: var(--tree); --s: url(https://svgs.scryfall.io/card-symbols/G.svg); }
 
 /* The deck */
-.sources-in { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px 24px; padding-bottom: 20px; margin-bottom: 20px; border-bottom: 1px solid var(--border); }
+.sources-in { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 14px 24px; padding-bottom: 20px; margin-bottom: 20px; border-bottom: 1px solid var(--border); }
 .sources-in .row { margin-top: 4px; }
 .deckhead { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
 .share { max-width: 620px; margin-bottom: 16px; }
@@ -308,6 +310,7 @@ td > .bar > .have, .key .have { background: var(--bar-have); }
 @media (max-width: 960px) {
   .build main { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'deck' 'rail' 'results'; }
   .build main { grid-template-rows: none; }
+  .build.has-results main { grid-template-areas: 'results' 'rail' 'deck'; }
   .bench { grid-template-columns: minmax(0, 1fr); }
   .rail { position: static; max-height: none; overflow: visible; padding-bottom: 22px; }
   /* The button stays in reach under a long deck */

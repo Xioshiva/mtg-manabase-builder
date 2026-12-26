@@ -78,7 +78,7 @@ The **Tune** page (http://localhost:5173/tune.html) works on the deck that is op
 - **− and +** change a land. The colored sources and the price change at once, a quick 2,000-game result follows, and then the full number of games.
 - **Add a land by name** offers every land legal in the format for the deck's colors, one-color and utility lands included, with its price.
 - **Better, Worse or Too close to call** compares what you have now with your own list, or with any version you pick. Both play the same shuffled games. A difference under twice its error counts as too close to call.
-- **Combo** and **Land budget** are the same settings as on the Build page and move along with every change.
+- **Combo** and **Land budget** are the same settings as on the Build page (there, the budget is under **More options**) and move along with every change.
 - **Play or draw** shows the odds on the play next to the odds on the draw. **Can I cut a land?** then says for each whether the deck can go down a land and which one to take out (see [Cutting a land](#cutting-a-land)).
 - **Find swaps** tries every single swap of one land for another and lists the ones that clearly help, within your budget, with the spell each one helps and hurts the most. When you are over the budget it lists the swaps that save real money for the least loss. It doesn't take out surveil lands, lands you locked on the Build page, lands that make two or more mana, or lands that do more than make mana. In the Commander formats it only lists a swap of an untapped dual when it gains at least one point. Analyze on the Build page searches deeper: it also tries pairs of swaps.
 - **Keep this version** remembers the lands so you can compare or reopen them. Versions stay in this browser until you change the deck on the Build page or open another one.
@@ -150,7 +150,7 @@ There is no opponent: nothing is countered, discarded or destroyed. Read the odd
 
 ## Manabase on a budget
 
-Type an amount in **Land budget** and pick € or $. Every manabase the search suggests then costs that much or less. It works with all the other settings: both modes, locked lands, and the lands that complete a combo soonest. The results show the price of each land, what your own lands are worth, and how much better the lands could be with no limit.
+Type an amount in **Land budget** (under **More options** on the Build page) and pick € or $. Every manabase the search suggests then costs that much or less. It works with all the other settings: both modes, locked lands, and the lands that complete a combo soonest. The results show the price of each land, what your own lands are worth, and how much better the lands could be with no limit.
 
 - **Prices** are Scryfall's daily prices (Cardmarket for euros, TCGplayer for dollars) for each land's cheapest printing, without shipping. Basic lands, snow basics included, count as free. Only lands count, not spells.
 - **I own the lands in my list** makes the copies already in your deck free, so the budget only covers new ones.

@@ -167,9 +167,12 @@ function comboSection(r, cur, sug) {
 
 let lastResult = null;
 function clearResults() {
+  const had = document.body.classList.contains('has-results');
   lastResult = null;
   $('results').innerHTML = '';
   document.body.classList.remove('has-results');
+  // The results were above the deck, so the page just got shorter: go back to where the deck is.
+  if (had) document.querySelector('.deck').scrollIntoView();
 }
 // What an analysis depends on, to tell whether the deck changed after it.
 const analyzedKey = (format, main) => [format, ...main.map((e) => `${e.count} ${cardKey(e.name)}`).sort()].join('\n');
@@ -203,7 +206,7 @@ function render(r) {
   html.push(`<section class="panel" id="r-sources" data-nav="Color sources"><h2>Land count and color sources</h2>
     <p>Your spells average <b>${r.stats.avgCmc.toFixed(2)}</b> mana value with <b>${r.stats.cheapDrawOrRamp}</b> cheap draw or ramp spells${r.stats.mdfc ? ` and <b>${r.stats.mdfc}</b> spell/land double-faced cards` : ''}.
     Frank Karsten's formula, a common starting point, suggests <b>${rec.count} lands</b> (${rec.exact.toFixed(1)}${rec.mdfcCredit ? `, minus ${rec.mdfcCredit} for the double-faced cards` : ''}).
-    ${r.currentLands ? `You play <b>${r.currentLands}</b>.` : ''} The simulation used <b>${r.landCount}</b>.${keptCount ? ` Suggestions keep the number of lands you play; to try ${rec.count}, type it under Land count and analyze again.` : ''}</p>
+    ${r.currentLands ? `You play <b>${r.currentLands}</b>.` : ''} The simulation used <b>${r.landCount}</b>.${keptCount ? ` Suggestions keep the number of lands you play; to try ${rec.count}, type it as the land count under More options and analyze again.` : ''}</p>
     <div class="table-wrap"><table><tr><th>Color</th><th class="n">Sources needed (90%)</th>${cur ? '<th class="n">Yours</th>' : ''}${sug ? '<th class="n">Suggested</th>' : ''}<th>Hardest card</th></tr>
     ${r.colors.map((c) => {
       const need = r.sourcesNeeded.need[c];
@@ -261,7 +264,7 @@ function render(r) {
 
   $('results').innerHTML = html.join('');
   const nav = [...$('results').querySelectorAll('[data-nav]')].map((el) => `<a href="#${el.id}">${el.dataset.nav}</a>`).join('');
-  $('results').insertAdjacentHTML('afterbegin', `<nav class="jump" aria-label="Results">${nav}<a href="#main">Back to deck</a></nav>`);
+  $('results').insertAdjacentHTML('afterbegin', `<nav class="jump" aria-label="Results">${nav}<a href="#deckEditor">Edit my deck</a></nav>`);
   document.body.classList.add('has-results');
 }
 
@@ -285,6 +288,7 @@ async function run() {
     if ($('optimize').checked && !format.fromPool) limit = parseBudget($('budget').value);
   } catch (err) {
     setStatus(err.message);
+    $('moreOptions').open = true;
     $('budget').focus();
     return;
   }
@@ -325,7 +329,7 @@ async function run() {
     if (id !== runId) return;
     render({ ...result, unknown: built.unknown, illegal: built.illegal, warnings: built.warnings, analyzed: analyzedKey(format.id, parsed.main) });
     setStatus('Done.');
-    $('results').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    $('results').scrollIntoView(); // no glide: they went in above the deck, which already moved the page
   } catch (err) {
     if (id !== runId) return;
     setStatus('Error: ' + err.message);
@@ -423,6 +427,7 @@ let typing = null; // pending update from the text box
 // A deck that didn't come from the saved list: forget the old results and saved name.
 function startNewDeck(name) {
   detecting = false;
+  setStatus('');
   importStatus('');
   clearResults();
   openedName = null;
@@ -491,7 +496,11 @@ $('combo').addEventListener('input', () => { readCombo(); saveWorkingDeck(); });
 
 function drawEditor() {
   readCombo();
-  $('intro').hidden = state.deck.main.length > 0;
+  // The rest of the deck's buttons only mean something once there is a deck.
+  const loaded = state.deck.main.length > 0;
+  $('intro').hidden = loaded;
+  for (const id of ['shareDeck', 'downloadDeck', 'sample']) $(id).hidden = !loaded;
+  $('namingBox').hidden = !loaded;
   drawStrip(state.deck.main.map((e) => ({ ...e, card: state.cards.get(cardKey(e.name)) })).filter((e) => isBasicName(e.name) || isLandCard(e.card)));
   renderEditor($('editor'), {
     deck: state.deck, cards: state.cards, locks: state.locks, notFound: notOnScryfall, pool: isPool(),
@@ -650,6 +659,7 @@ $('addCard').addEventListener('keydown', (e) => { if (e.key === 'Enter') addCard
 // Saved decks live in this browser's storage.
 function listSaved(selected = '') {
   const decks = store.list();
+  $('savedBox').hidden = !decks.length;
   $('savedDecks').innerHTML = `<option value="">${decks.length ? 'Open a saved deck…' : 'No saved decks yet'}</option>`
     + decks.map((d) => `<option value="${esc(d.name)}"${d.name === selected ? ' selected' : ''}>${esc(d.name)}${FORMATS[d.format] ? ` (${esc(FORMATS[d.format].name)})` : ''}</option>`).join('');
   $('deleteDeck').disabled = !selected;
@@ -778,6 +788,7 @@ function restore() {
     setCombo(localStorage.getItem('manabase-combo') || '');
     const money = JSON.parse(localStorage.getItem('manabase-budget') || '{}');
     $('budget').value = money.limit || '';
+    if (money.limit) $('moreOptions').open = true; // a limit shouldn't work out of sight
     $('currency').value = money.currency === 'usd' ? 'usd' : 'eur';
     $('owned').checked = !!money.owned;
   } catch {}
