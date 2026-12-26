@@ -116,6 +116,26 @@ export function replaceLands(deck, isLand, rows) {
   return out;
 }
 
+// Whether a list can only be a Limited deck: 40 cards or a few more, and no commander.
+export function looksLimited(deck) {
+  const n = deck.main.reduce((a, c) => a + c.count, 0);
+  return n >= 40 && n <= 45 && !deck.commander.length;
+}
+
+// Limited: the main deck and the sideboard share one pool of cards. After a change from `before`
+// to `after`, copies that left the main deck go to the sideboard, and copies that joined it come
+// out of there. Basics are free, so they don't move: isBasic(name) says which cards those are.
+export function keepPool(before, after, isBasic) {
+  let out = after;
+  const countIn = (deck, key) => deck.main.reduce((n, c) => n + (cardKey(c.name) === key ? c.count : 0), 0);
+  const names = new Map([...before.main, ...after.main].map((c) => [cardKey(c.name), c.name]));
+  for (const [key, name] of names) {
+    const moved = isBasic(name) ? 0 : countIn(before, key) - countIn(after, key);
+    if (moved) out = changeCount(out, 'sideboard', name, moved);
+  }
+  return out;
+}
+
 // Lookup key for card names, so case and accents don't matter ("Kili" finds "Kíli").
 export function cardKey(name) {
   return name.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();

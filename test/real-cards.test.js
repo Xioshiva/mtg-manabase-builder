@@ -12,7 +12,7 @@ import { spell } from './helpers.js';
 
 const dir = new URL('./fixtures/real/', import.meta.url);
 const raw = JSON.parse(readFileSync(new URL('cards.json', dir), 'utf8'));
-const byName = indexCards(raw);
+const byName = indexCards([...raw, ...JSON.parse(readFileSync(new URL('limited/cards.json', dir), 'utf8'))]);
 const real = (name, count = 1) => {
   const sc = byName.get(cardKey(name));
   assert.ok(sc, `fixture is missing ${name}`);
@@ -147,7 +147,7 @@ test('Command Tower and Arcane Signet make only the commander\'s colors', () => 
   assert.equal(real('Command Tower').land.mask, ANY_COLOR);
 });
 
-const DECK_DIRS = { standard: 'decks', pioneer: 'pioneer', modern: 'modern', duel: 'duel', commander: 'commander' };
+const DECK_DIRS = { standard: 'decks', pioneer: 'pioneer', modern: 'modern', duel: 'duel', commander: 'commander', limited: 'limited' };
 // Decks whose plan the headline numbers don't describe, so only a looser check applies.
 const UNUSUAL = {
   'amulet-titan-900437.txt': 'bounce lands return a land, so fewer lands stay in play',
@@ -166,7 +166,7 @@ for (const [formatId, sub] of Object.entries(DECK_DIRS)) {
   test(`every real ${formatId} decklist has card data, is legal and simulates`, () => {
     const format = getFormat(formatId);
     const files = readdirSync(new URL(`${sub}/`, dir)).filter((f) => f.endsWith('.txt'));
-    assert.ok(files.length >= 9, `${sub}/ should hold the real ${formatId} decks`);
+    assert.ok(files.length >= (format.fromPool ? 8 : 9), `${sub}/ should hold the real ${formatId} decks`);
     for (const file of files) {
       const parsed = parseDecklist(readFileSync(new URL(`${sub}/${file}`, dir), 'utf8'));
       const built = buildModel(parsed, byName, format);
@@ -178,7 +178,8 @@ for (const [formatId, sub] of Object.entries(DECK_DIRS)) {
         assert.ok(built.model.cards.some((d) => d.commander), `${file} has no commander`);
         assert.equal(built.model.cards.reduce((a, d) => a + d.count, 0), format.deckSize, `${file} should have ${format.deckSize} cards`);
         assert.ok(!built.warnings.some((w) => w.includes('color identity')), `${file}: ${built.warnings.join(' ')}`);
-      } else if (formatId === 'standard') assert.equal(size, 60, `${file} should have 60 cards`);
+      } else if (format.fromPool) assert.ok(size === 40 || size === 41, `${file} should have 40 cards, or the 41 one of them played`);
+      else if (formatId === 'standard') assert.equal(size, 60, `${file} should have 60 cards`);
       else assert.ok(size >= 60, `${file} should have at least 60 cards`);
       const r = simulate(built.model, { games: 300 });
       if (UNUSUAL[file]) assert.ok(r.castOnCurve > 0.2 && r.turns[2].hitLandDrop > 0.3, `${file}: ${r.castOnCurve}`);

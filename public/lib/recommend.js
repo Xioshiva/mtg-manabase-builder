@@ -86,6 +86,22 @@ export function countSources(cards) {
   return have;
 }
 
+// The fewest sources of each color a suggested change may leave, for formats that protect a
+// splash: on the average card the last source of a splash always looks worth a basic of the main
+// color, but it leaves the splashed cards dead in hand. Null for the other formats.
+export function sourceFloor(format, need) {
+  return format.splashSources ? Object.fromEntries(COLOR_ORDER.map((c) => [c, Math.min(format.splashSources, need[c])])) : null;
+}
+
+// Whether going from the lands in `before` to `after` keeps every color above the floor, or at
+// least takes nothing from a color that is under it already.
+export function keepsFloor(cards, before, after, floor) {
+  if (!floor) return true;
+  const sources = (counts) => countSources(cards.map((d, i) => (d.land ? { land: d.land, count: counts[i] } : d)));
+  const had = sources(before), has = sources(after);
+  return COLOR_ORDER.every((c) => has[c] >= Math.min(floor[c], had[c]));
+}
+
 // Fill `basics` slots one at a time with the color furthest below its need.
 export function splitBasics(cards, basics, need, demand) {
   const have = countSources(cards);

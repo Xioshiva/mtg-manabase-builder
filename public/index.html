@@ -99,15 +99,16 @@
         <label>Land count
           <input id="landCount" type="number" min="10" max="50" placeholder="Auto">
         </label>
-        <label>Land budget
+        <label data-not-pool>Land budget
           <span class="money"><input id="budget" type="text" inputmode="decimal" autocomplete="off" placeholder="No limit" aria-describedby="budgetHint">
           <select id="currency" aria-label="Currency"><option value="eur">€</option><option value="usd">$</option></select></span>
         </label>
         <label class="check wide"><input id="optimize" type="checkbox" checked> Search for a better manabase</label>
         <label class="check wide"><input id="keepUtility" type="checkbox" checked> Keep surveil lands and lands that do more than make mana</label>
-        <label class="check wide"><input id="owned" type="checkbox"> I own the lands in my list</label>
+        <label class="check wide" data-not-pool><input id="owned" type="checkbox"> I own the lands in my list</label>
       </div>
-      <p id="budgetHint" class="hint budget-hint">The budget covers the whole suggested manabase, or only new lands if you own yours. Prices are Scryfall's cheapest printings; basics are free.</p>
+      <p class="hint budget-hint" data-pool>Limited: your deck and its sideboard are your pool. Suggestions use any number of basics, and only the other lands you opened or drafted.</p>
+      <p id="budgetHint" class="hint budget-hint" data-not-pool>The budget covers the whole suggested manabase, or only new lands if you own yours. Prices are Scryfall's cheapest printings; basics are free.</p>
       <details id="comboBox" class="combo">
         <summary>Combo <span class="hint">how often it's done by each turn</span></summary>
         <div id="comboBuild" class="combo-build"></div>

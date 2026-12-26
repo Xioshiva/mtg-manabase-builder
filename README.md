@@ -11,7 +11,7 @@ Paste a Magic: The Gathering decklist, or a Moxfield or MTGTop8 deck link, and t
 7. **Builds on a budget**. Set the most your lands may cost, in euros or dollars, and it finds the best manabase that fits.
 8. **Lets you tune by hand**. On the Tune page you add and remove lands and see the odds, the combo and the price change at once.
 
-Standard, Pioneer, Modern, Duel Commander and Commander are supported (see `public/lib/formats.js`).
+Standard, Pioneer, Modern, Duel Commander, Commander and Limited (draft and sealed) are supported (see `public/lib/formats.js`).
 
 ## Run it
 
@@ -153,11 +153,11 @@ With or without a budget, the search never adds a land with a drawback the simul
 
 ## Tested on real decks
 
-`test/fixtures/real/` holds 49 decks with the rules text of every card in them (see its README for the sources). 45 placed at events listed on MTGTop8 in October 2026: 13 Standard, 9 Pioneer, 9 Modern, 9 Duel Commander and 5 cEDH (competitive multiplayer Commander). The other 4 are casual Commander decks: three preconstructed decks and a popular Archidekt list. The tests check that every deck loads, is legal in its format, simulates, and has no land the builder can't read. A Commander or Duel Commander deck must also have its commander, exactly 100 cards, and every card inside the commander's color identity. Two scripts help when the builder misreads something:
+`test/fixtures/real/` holds 57 decks with the rules text of every card in them (see its README for the sources). 45 placed at events listed on MTGTop8 in October 2026: 13 Standard, 9 Pioneer, 9 Modern, 9 Duel Commander and 5 cEDH (competitive multiplayer Commander). Another 4 are casual Commander decks: three preconstructed decks and a popular Archidekt list. The last 8 are sealed decks from Magic Online qualifiers of 2021 and 2022, with the rest of each pool as the sideboard. The tests check that every deck loads, is legal in its format, simulates, and has no land the builder can't read. A Commander or Duel Commander deck must also have its commander, exactly 100 cards, and every card inside the commander's color identity. Two scripts help when the builder misreads something:
 
 ```
-node scripts/real-decks.js                     # analyze all 49 decks (add --optimize to search for better lands)
-node scripts/real-decks.js --format modern     # just the Modern decks (standard, pioneer, modern, duel or commander)
+node scripts/real-decks.js                     # analyze all 57 decks (add --optimize to search for better lands)
+node scripts/real-decks.js --format modern     # just the Modern decks (standard, pioneer, modern, duel, commander or limited)
 node scripts/real-decks.js --deck dimir        # just the decks whose file name contains "dimir"
 node scripts/explain-cards.js                  # each card's rules text next to what the builder understood
 ```
@@ -225,6 +225,14 @@ For multiplayer Commander:
 - **Legality** uses the Commander banned list as of the February 9, 2026 announcement.
 - MTGTop8 links with `f=cEDH` (its code for multiplayer Commander) and Moxfield decks set to Commander pick the format by themselves.
 
+For Limited (draft and sealed):
+
+- **Your pool**: the deck and its sideboard together are the cards you opened or drafted. Suggestions use any number of basics, but the only other lands they use are the ones in that pool. There are no prices and no budget.
+- **On the Build page** the sideboard is shown as the rest of your pool. Play moves a card from there into the deck, − puts one back, and "Use these lands in my list" does the same with the lands. A pasted list of 40 to 45 cards picks Limited by itself, and so do MTGTop8 links with `f=LI`.
+- **Land count**: Karsten's 60-card formula scaled to 40 cards, (19.59 + 1.90 × average mana value) × 40/60 − 0.28 × cheap draw and ramp. On the 8 real sealed decks it is within one land of what the player ran.
+- **Splashes**: the average over all spells always finds the last source of a splash worth less than one more basic of a main color, which would leave the splashed cards stuck in hand. So in Limited no suggested swap takes a color below three sources, or takes one from a color that has fewer.
+- **Cryptic Spires** is counted as making the two colors your other lands are shortest of.
+
 These mana pieces, common in Commander, are understood in every format:
 
 - **Fast mana**: Mana Vault and Grim Monolith don't untap, so their mana is counted once. Lotus Petal and other cards that tap and sacrifice themselves for mana are used once, like a Treasure. Rituals (Dark Ritual, Rite of Flame) add their mana until the end of the turn. Mox Diamond is cast only with a land card in hand to discard.
@@ -244,6 +252,7 @@ These mana pieces, common in Commander, are understood in every format:
 - Draw effects are read from rules text. Check the "Draw and selection spells" table to see what was detected. Draws that depend on the opponent, on sacrificing something, or on which colors paid for the spell aren't counted; the notes list them.
 - The search only values mana. It can't tell how good a creature land or a utility land is, which is why it keeps them by default.
 - Outside combo mode, tutors find a land when you are short of them and otherwise the most expensive spell you can cast next turn. Tutors that cost X are cast without finding anything.
+- In Limited, lands that filter one mana into another (Crystal Grotto, Unknown Shores) only count as {C}, snow basics are treated as free like other basics, and which spells to play from the pool is up to you: only the lands are searched.
 - Modal spells with a draw mode always use that mode.
 - Mana that depends on the board isn't counted: devotion (Nykthos), the Tron bonus (each Urza's land makes one {C}), cascade, and life paid for Phyrexian mana.
 - Amulet of Vigor's untap isn't modelled: lands that enter tapped stay tapped.

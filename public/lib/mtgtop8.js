@@ -5,7 +5,7 @@ import { FORMATS } from './formats.js';
 
 const SITE = 'https://www.mtgtop8.com';
 // MTGTop8's "EDH" is Duel Commander; multiplayer Commander is "cEDH".
-const FORMAT_CODES = { ST: 'standard', PI: 'pioneer', MO: 'modern', EDH: 'duel', CEDH: 'commander' };
+const FORMAT_CODES = { ST: 'standard', PI: 'pioneer', MO: 'modern', EDH: 'duel', CEDH: 'commander', LI: 'limited' };
 
 // Accepts a deck URL (https://www.mtgtop8.com/event?e=92141&d=899834&f=ST),
 // an export URL (https://www.mtgtop8.com/mtgo?d=899834) or "mtgtop8:899834".

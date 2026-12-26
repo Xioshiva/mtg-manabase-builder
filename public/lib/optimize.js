@@ -7,6 +7,7 @@ import { score, landsWanted } from './sim.js';
 import { inlineSimulator } from './pool.js';
 import { COLOR_ORDER, COLOR_BITS, popcount } from './mana.js';
 import { landColors } from './cards.js';
+import { keepsFloor } from './recommend.js';
 
 function cloneCards(cards) {
   return cards.map((d) => ({ ...d }));
@@ -26,9 +27,10 @@ export function candidateQuality(L, deckMask) {
 }
 
 // Lands the search may add. Not those with a drawback the simulator doesn't play, nor, outside
-// Commander, those that need a commander or the opponent's lands (Command Tower, Exotic Orchard).
+// Commander, those that need a commander or the opponent's lands (Command Tower, Exotic Orchard),
+// or that hand your only opponent creatures (Forbidden Orchard).
 export function isOfferable(L, format) {
-  return !L.catch && !(L.identity && !format?.commander);
+  return !L.catch && !((L.identity || L.helpsOpponent) && !format?.commander);
 }
 
 // The most promising lands for the deck's colors, best first. `ok(i)` can leave some out.
@@ -87,6 +89,7 @@ export async function optimizeLands(model, opts = {}) {
     games = 4000, quickGames = 400, seed = 777, maxIter = 40, maxCopies = 4, confirm = 5, pairFrom = 12,
     minGain = 0.0005, // smaller gains aren't worth changing a card for
     deckColors = [], onProgress = () => {}, sim = inlineSimulator, simOpts = {},
+    floor = null, // from sourceFloor(): colored sources the swaps have to leave
     budget = null, // from createBudget(): every manabase it keeps fits in it
   } = opts;
   const cards = cloneCards(model.cards);
@@ -106,7 +109,7 @@ export async function optimizeLands(model, opts = {}) {
   const cap = (i) => (cards[i].land.isBasic ? Infinity : cards[i].maxCount ?? maxCopies);
   // A step is one swap [from, to], or two made together.
   const apply = (step) => { const c = counts.slice(); for (const [from, to] of step) { c[from]--; c[to]++; } return c; };
-  const allowed = (step) => { const c = apply(step); return step.every(([from, to]) => c[from] >= 0 && c[to] <= cap(to)); };
+  const allowed = (step) => { const c = apply(step); return step.every(([from, to]) => c[from] >= 0 && c[to] <= cap(to)) && keepsFloor(cards, counts, c, floor); };
   const fits = (step) => !budget || budget.fits(apply(step));
   const saves = ([from, to]) => budget.last(from, counts[from]) > budget.next(to, counts[to]);
   // Steps are screened on one set of shuffles and confirmed on another, so a step

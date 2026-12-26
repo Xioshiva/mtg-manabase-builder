@@ -506,6 +506,13 @@ export function parseLand(face, producedFallback) {
     || land.restricted.some((r) => r.kind === 'unknown')
     || !!land.fetch && land.etb === 'tapped'; // Bad River: enters tapped and only fetches next turn
   land.utility = lower.split('\n').some((l) => l.trim() && !isManaLine(l.trim()));
+  // Forbidden Orchard gives an opponent a creature on every tap.
+  if (/tap this land for mana, target opponent creates/.test(lower.replaceAll(String(face.name || '').toLowerCase() || '\0', 'this land'))) land.helpsOpponent = true;
+  // Cryptic Spires: analysis.js picks its two colors, from what the deck needs.
+  if (/circle two of the colors/.test(lower)) {
+    Object.assign(land, { circled: true, mask: 0, utility: false, catch: false });
+    land.notes.length = 0;
+  }
   return land;
 }
 

@@ -34,7 +34,7 @@ export function isLandCard(sc) {
   try { return !!normalizeCard(sc, 1).land; } catch { return false; }
 }
 
-function tile(entry, section, sc, locked, missing) {
+function tile(entry, section, sc, locked, missing, pool) {
   const img = picture(sc).src;
   const land = section === 'main' && isLandCard(sc);
   const key = esc(entry.name);
@@ -42,37 +42,38 @@ function tile(entry, section, sc, locked, missing) {
     <div class="art">${img ? `<img src="${esc(img)}" alt="${key}" loading="lazy" width="146" height="204">` : `<div class="noimg">${key}${missing ? '<br><span class="muted">not found on Scryfall</span>' : ''}</div>`}
       ${land ? `<button class="lock" data-act="lock" aria-label="Lock ${key}" aria-pressed="${locked}" title="${locked ? 'Locked: the search keeps this land as it is. Click to unlock.' : 'Lock this land so the search never swaps it.'}">${padlock(locked)}</button>` : ''}
     </div>
-    <div class="qty"><button class="secondary" data-act="dec" aria-label="Remove one ${key}">−</button><span class="n" title="${key}">${entry.count}</span><button class="secondary" data-act="inc" aria-label="Add one ${key}">+</button></div>
+    <div class="qty"><button class="secondary" data-act="dec" aria-label="${pool && section === 'main' ? `Move one ${key} to the rest of your pool` : `Remove one ${key}`}">−</button><span class="n" title="${key}">${entry.count}</span><button class="secondary" data-act="inc" aria-label="Add one ${key}">+</button></div>
+    ${pool && section === 'sideboard' ? `<button class="secondary small play" data-act="play" aria-label="Play one ${key}">Play</button>` : ''}
   </div>`;
 }
 
-function section(title, entries, sectionName, cards, locks, notFound) {
+function section(title, entries, sectionName, cards, locks, notFound, pool = false) {
   if (!entries.length) return '';
   const n = entries.reduce((a, e) => a + e.count, 0);
   return `<h3>${esc(title)} <span class="muted">(${n})</span></h3><div class="tiles">${entries
     .map((e) => {
       const k = cardKey(e.name);
-      return tile(e, sectionName, cards.get(k), sectionName === 'main' && locks.has(k), notFound.has(k));
+      return tile(e, sectionName, cards.get(k), sectionName === 'main' && locks.has(k), notFound.has(k), pool);
     })
     .join('')}</div>`;
 }
 
 // deck: {commander, companion, main, sideboard, maybeboard}; cards: Map(cardKey -> Scryfall card);
 // locks: Set of cardKey (only lands in the main deck show as locked); notFound: Set of cardKey
-// Scryfall doesn't know.
-export function renderEditor(el, { deck, cards, locks, notFound = new Set() }) {
+// Scryfall doesn't know; pool: a Limited deck, whose sideboard is the rest of its pool.
+export function renderEditor(el, { deck, cards, locks, notFound = new Set(), pool = false }) {
   const groups = new Map(GROUPS.map((g) => [g, []]));
   for (const e of deck.main) groups.get(groupOf(cards.get(cardKey(e.name)))).push(e);
   const total = deck.main.reduce((a, e) => a + e.count, 0);
   const lands = groups.get('Lands').reduce((a, e) => a + e.count, 0);
   const locked = deck.main.filter((e) => locks.has(cardKey(e.name)) && isLandCard(cards.get(cardKey(e.name)))).length;
   const side = (deck.sideboard || []).reduce((a, e) => a + e.count, 0);
-  const html = [`<p class="summary"><b>${total}</b> cards &ensp;<b>${lands}</b> lands &ensp;<b>${total - lands}</b> spells${side ? `&ensp;<b>${side}</b> in the sideboard` : ''}${locked ? `&ensp;<b>${locked}</b> locked` : ''}</p>`];
+  const html = [`<p class="summary"><b>${total}</b> cards &ensp;<b>${lands}</b> lands &ensp;<b>${total - lands}</b> spells${side ? `&ensp;<b>${side}</b> ${pool ? 'in the rest of your pool' : 'in the sideboard'}` : ''}${locked ? `&ensp;<b>${locked}</b> locked` : ''}</p>`];
   if (lands) html.push('<p class="hint tip">Lock a land with the padlock on its card, and the search never swaps it.</p>');
   html.push(section('Commander', deck.commander || [], 'commander', cards, locks, notFound));
   html.push(section('Companion', deck.companion || [], 'companion', cards, locks, notFound));
-  for (const g of GROUPS) html.push(section(g, groups.get(g), 'main', cards, locks, notFound));
-  html.push(section('Sideboard', deck.sideboard || [], 'sideboard', cards, locks, notFound));
+  for (const g of GROUPS) html.push(section(g, groups.get(g), 'main', cards, locks, notFound, pool));
+  html.push(section(pool ? 'Rest of your pool' : 'Sideboard', deck.sideboard || [], 'sideboard', cards, locks, notFound, pool));
   html.push(section('Maybeboard', deck.maybeboard || [], 'maybeboard', cards, locks, notFound));
 
   // The redraw replaces the button that was just pressed; put keyboard focus back on its twin.
@@ -94,6 +95,7 @@ export function bindEditor(el, handlers) {
     const act = btn.dataset.act;
     if (act === 'inc') handlers.change(sectionName, name, 1);
     else if (act === 'dec') handlers.change(sectionName, name, -1);
+    else if (act === 'play') handlers.play(name);
     else if (act === 'lock') handlers.lock(name);
   });
 }
