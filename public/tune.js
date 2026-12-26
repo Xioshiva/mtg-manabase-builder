@@ -5,13 +5,13 @@ import { parseDecklist, formatDecklist, cardKey } from './lib/decklist.js';
 import { FORMATS } from './lib/formats.js';
 import { landSummary, landColors, isBasicName } from './lib/cards.js';
 import { COLOR_ORDER, COLOR_BITS } from './lib/mana.js';
-import { cardImage, fetchPrices } from './lib/scryfall.js';
+import { fetchPrices } from './lib/scryfall.js';
 import { commandersOf } from './lib/analysis.js';
 import { landOptions } from './lib/lands.js';
 import { priceOf, parseBudget, formatMoney } from './lib/budget.js';
 import { createDeckStore } from './lib/deckstore.js';
 import { createTuner, toNames, fromNames, landTotal, missing, sourceCheck, landCost, readCombo, playVersion, verdict, suggestSwaps, toDeck } from './lib/tune.js';
-import { SAMPLE, getCards, addToCache, deckColorsOf, everyLand, pct, esc, pips, startPool, drawStrip } from './shared.js';
+import { SAMPLE, getCards, addToCache, deckColorsOf, everyLand, pct, esc, pips, startPool, drawStrip, picture, onPictures } from './shared.js';
 
 const $ = (id) => document.getElementById(id);
 const STATE_KEY = 'manabase-tune-v1';
@@ -518,16 +518,22 @@ $('savedDecks').addEventListener('change', () => {
 });
 
 // A picture of the card under the pointer.
+let hovered = null; // { key, box } of the name under the pointer
 document.addEventListener('mouseover', (e) => {
   const key = e.target.dataset?.card;
-  const src = key && cardImage(cards.get(key), 'normal');
+  hovered = key ? { key, box: e.target.getBoundingClientRect() } : null;
+  showPreview();
+});
+function showPreview() {
+  const src = hovered && picture(cards.get(hovered.key)).src;
   $('preview').hidden = !src;
   if (!src) return;
   $('preview').src = src;
-  const box = e.target.getBoundingClientRect();
+  const { box } = hovered;
   $('preview').style.left = `${Math.min(box.right + 16, innerWidth - 260)}px`;
   $('preview').style.top = `${Math.max(8, Math.min(box.top - 60, innerHeight - 350))}px`;
-});
+}
+onPictures(() => { drawBench(); showPreview(); });
 
 // The Build page changed the deck in another tab, or the Back button brought this page back.
 let reloading = null;

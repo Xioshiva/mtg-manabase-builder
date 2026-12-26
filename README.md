@@ -23,7 +23,7 @@ node server.js          # then open http://localhost:5173
 
 On Windows you can also double-click `Start Manabase Builder.cmd`. It starts the app and opens the Tune page. Keep its window open while you use the page. `node server.js --open` does the same on any system.
 
-Your browser fetches card data from Scryfall and caches it locally.
+Your browser fetches card data from Scryfall and caches it locally. Cards are shown as they were first printed on paper; the rules text and prices the app uses are today's.
 
 The strip at the top of both pages is your manabase drawn with its own art: each land is as wide as its share of your lands, and it changes as you do. The pages follow your system's light or dark setting. Their fonts (Grenze and Alegreya Sans, both under the SIL Open Font License) are in `public/fonts`, so nothing but card data, card images and the mana symbols (all from Scryfall) comes from the network.
 

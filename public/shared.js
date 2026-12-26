@@ -1,7 +1,7 @@
 // What the builder page (app.js) and the Tune page (tune.js) share: the card data kept in this
 // browser, the simulation threads and a few formatting helpers.
 import { cardKey } from './lib/decklist.js';
-import { fetchCollection, searchLands, trimCard, landPrices, fetchPrices, cardImage } from './lib/scryfall.js';
+import { fetchCollection, searchLands, trimCard, landPrices, fetchPrices, cardImage, fetchOriginals, ORIGINALS_PER_SEARCH } from './lib/scryfall.js';
 import { normalizeCard, landColors } from './lib/cards.js';
 import { colorDemand } from './lib/sim.js';
 import { COLOR_ORDER, COLOR_BITS } from './lib/mana.js';
@@ -133,6 +133,46 @@ export const pct = (x) => (x * 100).toFixed(1) + '%';
 export const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 export const pips = (colors) => [...colors].map((c) => `<span class="pip ${c}">${c}</span>`).join('');
 
+// ---- Card pictures: each card's original printing ----
+const ORIGINALS_KEY = 'manabase-originals-v1';
+let originals = {}; // cardKey -> { src, artist }, or null for a card that keeps Scryfall's usual picture
+try { originals = JSON.parse(localStorage.getItem(ORIGINALS_KEY)) ?? {}; } catch {}
+const wanted = new Set(); // names to look up
+const failed = new Set(); // cardKeys whose lookup failed this visit; they show the usual picture
+let looking = false;
+let picturesChanged = () => {};
+// Calls fn whenever pictures that were still being looked up are known.
+export function onPictures(fn) { picturesChanged = fn; }
+
+// { src, artist } for a Scryfall card, with src null if it has no picture or its original
+// printing is still being looked up.
+export function picture(card) {
+  if (!card) return { src: null, artist: null };
+  const key = cardKey(card.name);
+  if (originals[key]) return originals[key];
+  if (originals[key] === null || failed.has(key)) return { src: cardImage(card, 'normal'), artist: card.artist };
+  wanted.add(card.name);
+  if (!looking) { looking = true; setTimeout(lookUpOriginals); }
+  return { src: null, artist: null };
+}
+
+async function lookUpOriginals() {
+  while (wanted.size) {
+    const names = [...wanted].slice(0, ORIGINALS_PER_SEARCH);
+    try {
+      Object.assign(originals, await fetchOriginals(names));
+      // The other page may have saved pictures in the meantime.
+      try { localStorage.setItem(ORIGINALS_KEY, JSON.stringify({ ...JSON.parse(localStorage.getItem(ORIGINALS_KEY) || '{}'), ...originals })); } catch {}
+    } catch {
+      for (const n of names) failed.add(cardKey(n));
+    }
+    for (const n of names) wanted.delete(n);
+    picturesChanged();
+    if (wanted.size) await new Promise((r) => setTimeout(r, 100));
+  }
+  looking = false;
+}
+
 // ---- The strip of land art at the top of both pages ----
 const slices = new Map(); // cardKey -> element, kept so a changed count slides instead of jumping
 
@@ -150,6 +190,7 @@ export function drawStrip(lands) {
   if (none) for (const c of COLOR_ORDER) shown.set(`color ${c}`, { count: 1, color: c });
   for (const [k, el] of slices) if (!shown.has(k)) { el.remove(); slices.delete(k); }
   for (const [k, l] of shown) {
+    l.pic = picture(l.card);
     let el = slices.get(k);
     if (!el) {
       el = document.createElement('div');
@@ -157,7 +198,7 @@ export function drawStrip(lands) {
       el.innerHTML = l.color ? pips(l.color) : `<b></b><span>${esc(l.name.split(' // ')[0])}</span>`;
       slices.set(k, el);
     }
-    const art = cardImage(l.card, 'normal')?.replace('/normal/', '/art_crop/');
+    const art = l.pic.src?.replace('/normal/', '/art_crop/');
     if (el.dataset.art !== String(art)) {
       el.dataset.art = String(art);
       const L = l.card && normalizeCard(l.card, 1).land;
@@ -168,14 +209,14 @@ export function drawStrip(lands) {
     }
     el.style.flexGrow = l.count;
     if (!none) {
-      el.title = `${l.count} ${l.name}${l.card?.artist ? `, art by ${l.card.artist}` : ''}`;
+      el.title = `${l.count} ${l.name}${l.pic.artist ? `, art by ${l.pic.artist}` : ''}`;
       el.firstChild.textContent = l.count;
     }
     if (strip.children[[...shown.keys()].indexOf(k)] !== el) strip.insertBefore(el, strip.children[[...shown.keys()].indexOf(k)] ?? null);
   }
   const total = none ? 0 : [...shown.values()].reduce((a, l) => a + l.count, 0);
   strip.setAttribute('aria-label', none ? 'No lands yet' : `${total} lands: ${[...shown.values()].map((l) => `${l.count} ${l.name}`).join(', ')}`);
-  const artists = [...new Set([...shown.values()].map((l) => l.card?.artist).filter(Boolean))];
+  const artists = [...new Set([...shown.values()].map((l) => l.pic.artist).filter(Boolean))];
   document.getElementById('credit').textContent = artists.length ? `Art by ${artists.join(', ')}. © Wizards of the Coast.` : '';
 }
 

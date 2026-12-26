@@ -2,7 +2,7 @@
 // dual lands the format allows for the deck's colors. It only draws; app.js owns the
 // deck and passes callbacks for every change.
 import { cardKey } from './lib/decklist.js';
-import { cardImage } from './lib/scryfall.js';
+import { picture } from './shared.js';
 import { normalizeCard } from './lib/cards.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -36,7 +36,7 @@ export function isLandCard(sc) {
 }
 
 function tile(entry, section, sc, locked, missing) {
-  const img = sc && cardImage(sc, 'normal');
+  const img = picture(sc).src;
   const land = section === 'main' && isLandCard(sc);
   const key = esc(entry.name);
   return `<div class="tile${locked ? ' locked' : ''}" data-name="${key}" data-section="${section}">
@@ -84,7 +84,7 @@ export function renderEditor(el, { deck, cards, locks, notFound = new Set(), for
       <p class="hint tip">Best first. The number is how many your deck plays.</p>
       <div class="tiles small">${shown.map((o) => {
         const have = inDeck.get(cardKey(o.name.split(' // ')[0])) || 0;
-        const img = cardImage(o.card, 'normal');
+        const img = picture(o.card).src;
         return `<div class="tile option${have ? ' have' : ''}" data-name="${esc(o.name)}">
           <div class="art">${img ? `<img src="${esc(img)}" alt="${esc(o.name)}" loading="lazy" width="146" height="204">` : `<div class="noimg">${esc(o.name)}</div>`}
           </div>
