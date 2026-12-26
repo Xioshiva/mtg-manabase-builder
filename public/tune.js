@@ -70,6 +70,7 @@ async function load() {
   const format = FORMATS[read('manabase-format', 'standard')] ?? FORMATS.standard;
   $('format').value = format.id;
   document.body.classList.toggle('pool', isPool());
+  document.body.classList.toggle('commander', !!format.commander);
   $('combo').value = read('manabase-combo', '');
   $('comboBox').open = !!$('combo').value;
   const m = readJson('manabase-budget') ?? {};
@@ -342,6 +343,7 @@ async function play() {
       if (id !== runId) return;
       drawVersions();
     }
+    if (tuner.model.format.commander) return; // no play or draw section there
     const sides = await playDraw(mine, s);
     if (id !== runId) return;
     $('playDraw').innerHTML = playDrawTable(sides);

@@ -6,6 +6,7 @@ import { runAnalysis, buildModel } from '../public/lib/analysis.js';
 import { fillerSpell } from '../public/lib/optimize.js';
 import { inlineSimulator } from '../public/lib/pool.js';
 import { parseDecklist, indexCards } from '../public/lib/decklist.js';
+import { getFormat } from '../public/lib/formats.js';
 import { raw, card, spell, basicLandDef, standard, izzetText } from './helpers.js';
 
 const toy = (cards) => {
@@ -64,5 +65,14 @@ test('an analysis reports both sides by land name, with the combo when there is 
     assert.equal(r.playDraw.sides[s].combo.combo.turns.length, 6);
     assert.ok(r.current.lands.some((l) => l.name === r.playDraw.cut[s].cut));
     assert.notEqual(r.playDraw.cut[s].cut, 'Island');
+  }
+});
+
+test('the commander formats have no play or draw report', async () => {
+  const { model } = buildModel(parseDecklist(izzetText), indexCards(raw), standard);
+  for (const id of ['commander', 'duel']) {
+    const r = await runAnalysis({ model: { ...model, format: getFormat(id) }, games: 200, optimize: false });
+    assert.equal(r.playDraw, null);
+    assert.ok(r.current);
   }
 });
