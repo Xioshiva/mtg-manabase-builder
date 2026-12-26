@@ -30,7 +30,7 @@ The strip at the top of both pages is your manabase drawn with its own art: each
 
 ### Put it online
 
-The online version is at https://mtg-manabase-builder.alexi-paulot.workers.dev.
+The online version is at https://mtg-manabase-builder.manabase.workers.dev.
 
 The app also runs on Cloudflare's free plan. Cloudflare only sends the pages and fetches deck links (`worker.js`); the simulations run in the visitor's browser, on their own computer or phone. Saved decks stay in the browser they were saved in, so the online and local versions don't share them.
 
