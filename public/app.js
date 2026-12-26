@@ -10,6 +10,7 @@ import { landOptions, landsForColor } from './lib/lands.js';
 import { drawComboBox, MODE_TEXT } from './combo-box.js';
 import { renderEditor, bindEditor, isLandCard } from './editor.js';
 import { SAMPLE, LIMITED_SAMPLE, getCards, cachedCards, notOnScryfall, deckColorsOf, legalLands, pricedLands, pct, esc, pips, THREADS, startPool, drawStrip, onPictures } from './shared.js';
+import { playDrawTable, cutCards } from './play-draw.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -226,6 +227,12 @@ function render(r) {
     <div class="table-wrap"><table><tr><th class="n">Lands</th><th class="n">Castable on curve</th><th class="n">4th land on turn 4</th><th class="n">Flooded</th><th class="n">Mana spent by T7</th>${r.combo?.turns ? `<th class="n">Combo by T${Math.ceil(r.combo.turns / 2)}</th><th class="n">Combo by T${r.combo.turns}</th>` : ''}</tr>
     ${r.sweep.map((s) => `<tr${s.delta === 0 ? ' class="now"' : ''}><td class="n">${s.lands}</td><td class="n">${pct(s.castOnCurve)}</td><td class="n">${pct(s.fourthLandOnTurn4)}</td><td class="n">${pct(s.floodRate)}</td><td class="n">${s.manaSpent.toFixed(1)}</td>${s.combo ? `<td class="n">${pct(s.combo.turns[Math.ceil(r.combo.turns / 2) - 1].win)}</td><td class="n">${pct(s.combo.turns[r.combo.turns - 1].win)}</td>` : ''}</tr>`).join('')}
     </table></div></section>`);
+
+  const mine = count((sug || cur).lands);
+  html.push(`<section class="panel" id="r-playdraw" data-nav="Play or draw"><h2>Play or draw</h2>
+    ${playDrawTable(r.playDraw.sides)}
+    <h3>Can you cut a land?</h3>
+    ${cutCards(r.playDraw.cut, { lands: mine })}</section>`);
 
   html.push(`<section class="panel" id="r-draw" data-nav="Card draw"><h2>Draw spells and tutors</h2>
     ${r.drawSpells.length ? `<div class="table-wrap"><table><tr><th>Card</th><th class="n">Copies</th><th class="n">MV</th><th>Read as</th></tr>

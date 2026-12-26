@@ -52,10 +52,16 @@ export function pickCandidates(cards, deckColors, max = 10, ok = () => true) {
 // How much better `b` is than `a`, and the standard error of that difference. Both played the
 // same games, so the batch-by-batch differences are far steadier than either score.
 export function pairedGain(a, b) {
-  const gain = score(b) - score(a);
-  const n = Math.min(a.batchScores?.length ?? 0, b.batchScores?.length ?? 0);
+  return paired(score(b) - score(a), a.batchScores, b.batchScores);
+}
+// The same for the mana spent.
+export function pairedMana(a, b) {
+  return paired(b.manaSpent - a.manaSpent, a.batchMana, b.batchMana);
+}
+function paired(gain, xs, ys) {
+  const n = Math.min(xs?.length ?? 0, ys?.length ?? 0);
   if (n < 5) return { gain, se: 0 };
-  const d = Array.from({ length: n }, (_, k) => b.batchScores[k] - a.batchScores[k]);
+  const d = Array.from({ length: n }, (_, k) => ys[k] - xs[k]);
   const m = d.reduce((x, y) => x + y, 0) / n;
   return { gain, se: Math.sqrt(d.reduce((x, y) => x + (y - m) ** 2, 0) / (n - 1) / n) };
 }

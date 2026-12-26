@@ -1,6 +1,6 @@
 # Manabase Builder
 
-Paste a Magic: The Gathering decklist, or a Moxfield or MTGTop8 deck link, and the builder does eight things:
+Paste a Magic: The Gathering decklist, or a Moxfield or MTGTop8 deck link, and the builder does nine things:
 
 1. **Recommends a land count** with Frank Karsten's formula, which uses average mana value, cheap card draw and spell/land double-faced cards.
 2. **Estimates the colored sources you need** in each color so every spell is castable on curve 90% of the time.
@@ -10,6 +10,7 @@ Paste a Magic: The Gathering decklist, or a Moxfield or MTGTop8 deck link, and t
 6. **Gives your combo's odds by turn**. Name the pieces, and it plays your cantrips, tutors and rituals to assemble them, says how often the combo is done by each turn, and can pick the lands that get there soonest.
 7. **Builds on a budget**. Set the most your lands may cost, in euros or dollars, and it finds the best manabase that fits.
 8. **Lets you tune by hand**. On the Tune page you add and remove lands and see the odds, the combo and the price change at once.
+9. **Compares the play and the draw**, and says for each whether you can cut a land, and which one.
 
 Standard, Pioneer, Modern, Duel Commander, Commander and Limited (draft and sealed) are supported (see `public/lib/formats.js`).
 
@@ -71,6 +72,7 @@ The **Tune** page (http://localhost:5173/tune.html) works on the deck that is op
 - **Add a land by name** offers every land legal in the format for the deck's colors, one-color and utility lands included, with its price.
 - **Better, Worse or Too close to call** compares what you have now with your own list, or with any version you pick. Both play the same shuffled games. A difference under twice its error counts as too close to call.
 - **Combo** and **Land budget** are the same settings as on the Build page and move along with every change.
+- **Play or draw** shows the odds on the play next to the odds on the draw. **Can I cut a land?** then says for each whether the deck can go down a land and which one to take out (see [Cutting a land](#cutting-a-land)).
 - **Find swaps** tries every single swap of one land for another and lists the ones that clearly help, within your budget, with the spell each one helps and hurts the most. When you are over the budget it lists the swaps that save real money for the least loss. It doesn't take out surveil lands, lands you locked on the Build page, or lands that do more than make mana. Analyze on the Build page searches deeper: it also tries pairs of swaps.
 - **Keep this version** remembers the lands so you can compare or reopen them. Versions stay in this browser until you change the deck on the Build page or open another one.
 - **Use in my deck** writes the lands to the deck on the Build page.
@@ -170,6 +172,17 @@ node scripts/explain-cards.js                  # each card's rules text next to 
 - **Flooded**: games where you drew at least four more lands than the deck needs by turn 7.
 - **Life paid**: life spent on shocklands played untapped, fetching, lands that cost life for colored mana (painlands, Starting Town), and lands that cost life on every tap (City of Brass, Mana Confluence, Ancient Tomb).
 
+### Cutting a land
+
+The **Play or draw** section, on both pages, takes out one copy of each land in turn, puts a blank two-mana spell in its place and plays the same games again, once on the play and once on the draw.
+
+- **Which land**: the one whose loss hurts casting your spells the least, by the same score the land search uses. Lands within the margin of error of it are listed as about as good to cut. Surveil lands, locked lands and lands that do more than make mana are never picked.
+- **No**: the deck spends clearly less mana by turn 7 (more than 0.5% less, and more than twice the error).
+- **Close call**: the drop in mana is clear but smaller (0.1% to 0.5%), or spells castable on curve fall by more than 1.5 points, or the combo comes together clearly less often.
+- **Yes**: none of those. One land less always costs a little on-curve casting, so a small drop there doesn't count against the cut.
+
+On the Build page it looks at the suggested manabase, or at yours when the search is off.
+
 ## How accurate it is
 
 The builder uses two methods together:
@@ -230,7 +243,7 @@ For Limited (draft and sealed):
 - **Your pool**: the deck and its sideboard together are the cards you opened or drafted. Suggestions use any number of basics, but the only other lands they use are the ones in that pool. There are no prices and no budget.
 - **On the Build page** the sideboard is shown as the rest of your pool. Play moves a card from there into the deck, − puts one back, and "Use these lands in my list" does the same with the lands. A pasted list of 40 to 45 cards picks Limited by itself, and so do MTGTop8 links with `f=LI`.
 - **Land count**: Karsten's 60-card formula scaled to 40 cards, (19.59 + 1.90 × average mana value) × 40/60 − 0.28 × cheap draw and ramp. On the 8 real sealed decks it is within one land of what the player ran.
-- **Splashes**: the average over all spells always finds the last source of a splash worth less than one more basic of a main color, which would leave the splashed cards stuck in hand. So in Limited no suggested swap takes a color below three sources, or takes one from a color that has fewer.
+- **Splashes**: the average over all spells always finds the last source of a splash worth less than one more basic of a main color, which would leave the splashed cards stuck in hand. So in Limited no suggested swap or cut takes a color below three sources, or takes one from a color that has fewer.
 - **Cryptic Spires** is counted as making the two colors your other lands are shortest of.
 
 These mana pieces, common in Commander, are understood in every format:
@@ -285,8 +298,10 @@ public/lib/budget.js     what a manabase costs and whether it fits a budget
 public/lib/analysis.js   puts it all together
 public/lib/formats.js    format rules (add new formats here)
 public/lib/tune.js       versions of a deck, their cost, and the best single swaps
+public/lib/playdraw.js   on the play against on the draw, and which land to cut
 public/app.js            the Build page
 public/tune.js           the Tune page (tune.html)
+public/play-draw.js      draws the play or draw section on both pages
 public/shared.js         card data, prices and simulation threads for both pages
 public/editor.js         the card view of the deck (+/−, locks)
 public/combo-box.js      picking a combo from the deck's cards, on both pages

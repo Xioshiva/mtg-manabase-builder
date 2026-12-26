@@ -282,3 +282,10 @@ export function startPool() {
     },
   });
 }
+
+// The change from b to a, green when it is for the better.
+export function change(a, b, isPct, lowerIsBetter, digits = 1) {
+  const d = (a - b) * (isPct ? 100 : 1);
+  if (Math.abs(d) < 0.5 / 10 ** digits) return '<span class="muted">same</span>';
+  return `<span class="${(d > 0) !== !!lowerIsBetter ? 'up' : 'down'}">${d > 0 ? '+' : '−'}${Math.abs(d).toFixed(digits)}${isPct ? ' pts' : ''}</span>`;
+}

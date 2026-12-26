@@ -8,6 +8,7 @@ import { buildModel, runAnalysis, namesToLookUp } from '../public/lib/analysis.j
 import { recommendLandCount, countSources, sourceFloor, keepsFloor } from '../public/lib/recommend.js';
 import { isOfferable } from '../public/lib/optimize.js';
 import { createTuner, suggestSwaps, toDeck } from '../public/lib/tune.js';
+import { findCut } from '../public/lib/playdraw.js';
 import { inlineSimulator } from '../public/lib/pool.js';
 import { parseMtgtop8Url } from '../public/lib/mtgtop8.js';
 import { normalizeCard, isBasicName } from '../public/lib/cards.js';
@@ -59,6 +60,8 @@ test('no suggestion takes a splash below three sources, or below what it has', a
     assert.ok(r.suggested.sources.B >= least, `${lands}: ${r.suggested.sources.B}`);
     const t = createTuner({ parsed, cardData: cards, format: limited });
     const swaps = await suggestSwaps(t, t.start, { games: 1000 }, inlineSimulator);
+    const cut = await findCut(t.model, t.start, { filler: t.filler, games: 1000 }, inlineSimulator);
+    for (const side of ['play', 'draw']) assert.ok([cut[side].cut, ...cut[side].others].every((i) => t.cards[i].name !== 'Swamp'));
     assert.ok(swaps.length && swaps.every((s) => t.cards[s.from].name !== 'Swamp'));
   }
   assert.equal(sourceFloor(standard, { W: 9, U: 9, B: 9, R: 9, G: 9 }), null);

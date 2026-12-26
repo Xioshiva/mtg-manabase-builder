@@ -347,3 +347,11 @@ td > .bar > .have, .key .have { background: var(--bar-have); }
 .import-status { margin: 6px 0 0; }
 .import-status:empty { display: none; }
 .import-status.bad { color: var(--bad); }
+
+/* Play or draw */
+.cuts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 0 36px; margin-top: 4px; }
+.cut { display: flex; flex-direction: column; align-items: flex-start; padding-bottom: 16px; }
+.cut p { margin-bottom: 8px; }
+.answer { font: 600 22px/1.2 var(--display); }
+.effects { list-style: none; margin: 0 0 8px; padding: 0; }
+#playDraw.stale { opacity: .6; }
