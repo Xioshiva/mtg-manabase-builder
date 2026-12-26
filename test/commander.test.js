@@ -115,3 +115,13 @@ test("MTGTop8's EDH is Duel Commander, cEDH is Commander, and the export's sideb
   assert.deepEqual(parseDecklist(modern.text).sideboard, [{ name: 'Abrade', count: 2 }]);
   assert.equal(moxfieldToDecklist({ format: 'duelCommander', boards: { mainboard: { cards: {} } } }).format, 'duel');
 });
+
+test('in multiplayer the first player draws on turn 1 too, whatever the play setting', () => {
+  const cards = [basicLandDef('G', 40), { ...normalizeCard(card('Bear', '{1}{G}', 2, 'Creature — Bear', ['G'])), count: 59 }];
+  const drops = (id, play) => simulate({ cards, format: getFormat(id) }, { games: 4000, seed: 5, play }).turns.map((t) => t.hitLandDrop);
+  const both = drops('commander', 'both');
+  assert.deepEqual(drops('commander', 'play'), both);
+  assert.deepEqual(drops('commander', 'draw'), both);
+  // One against one, the setting still counts.
+  assert.ok(drops('duel', 'draw')[3] > drops('duel', 'play')[3] + 0.03);
+});

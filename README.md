@@ -242,6 +242,7 @@ For multiplayer Commander:
 
 - **The command zone and color identity** work as in Duel Commander, except that both partners can be cast from the command zone.
 - **Multiplayer rules**: the first mulligan is free, and lands that enter untapped with two or more opponents do so.
+- **Everyone draws on turn 1**, the first player included, so there is no play or draw setting and `--play` changes nothing.
 - **Keeping hands**: a seven-card hand is kept with three to five lands, and a smaller one with two to four. In both Commander formats a mana rock or mana creature that costs 2 or less counts toward the lowest number, unless it makes its mana only once (Mana Vault, Lotus Petal), costs a land card (Mox Diamond) or needs something else on the board (Mox Amber). Only lands count toward the highest number, and a hand with no land is never kept.
 - **Land count**: the same Karsten formula as Duel Commander. It is meant for casual decks: on the 4 casual decks it suggests 2 or 3 more lands than they play (40 against 43 for the five-color precon). The cEDH decks play 25 to 28 lands and lean on fast mana, so the formula suggests 6 to 9 more than they play. The Lumra deck plays 50 lands because its commander is built around them.
 - **Legality** uses the Commander banned list as of the February 9, 2026 announcement.
