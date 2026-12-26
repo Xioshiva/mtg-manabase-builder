@@ -10,9 +10,11 @@ import { commandersOf } from './lib/analysis.js';
 import { landOptions } from './lib/lands.js';
 import { priceOf, parseBudget, formatMoney } from './lib/budget.js';
 import { createDeckStore } from './lib/deckstore.js';
-import { createTuner, toNames, fromNames, landTotal, missing, sourceCheck, landCost, readCombo, playVersion, verdict, suggestSwaps, toDeck } from './lib/tune.js';
+import { createTuner, toNames, fromNames, landTotal, missing, sourceCheck, landCost, readCombo, playVersion, verdict, suggestSwaps, toDeck, playedCounts } from './lib/tune.js';
 import { drawComboBox } from './combo-box.js';
-import { SAMPLE, getCards, addToCache, deckColorsOf, everyLand, pct, esc, pips, startPool, drawStrip, picture, onPictures } from './shared.js';
+import { SAMPLE, getCards, addToCache, deckColorsOf, everyLand, pct, esc, pips, startPool, drawStrip, picture, onPictures, change } from './shared.js';
+import { playAndDraw, findCut } from './lib/playdraw.js';
+import { playDrawTable, cutCards } from './play-draw.js';
 
 const $ = (id) => document.getElementById(id);
 const STATE_KEY = 'manabase-tune-v1';
@@ -107,6 +109,8 @@ async function load() {
   $('bench').hidden = false;
   $('swaps').innerHTML = '';
   $('swapStatus').textContent = '';
+  clearCuts();
+  $('playDraw').innerHTML = '';
   $('addHint').textContent = '';
   changed();
   loadLands(format);
@@ -152,6 +156,7 @@ function setCounts(next) {
   swapList = [];
   $('swaps').innerHTML = '';
   $('swapStatus').textContent = '';
+  clearCuts();
   changed();
 }
 
@@ -290,16 +295,29 @@ async function result(c, s) {
   return results.get(key);
 }
 
-// A quick look first, then the full number of games, then the versions kept for comparison.
+async function playDraw(c, s) {
+  const key = `sides ${keyOf(c, { ...s, play: '' })}`;
+  if (!results.has(key)) results.set(key, await playAndDraw(tuner.model, playedCounts(tuner, c), { games: s.games, wantLands: tuner.wantLands, comboOpts: comboOpts(c, s) }, getPool()));
+  return results.get(key);
+}
+function comboOpts(c, s) {
+  const lines = readCombo(tuner, c, s.combo)?.lines;
+  return lines?.length ? { turns: s.turns, combo: { lines } } : null;
+}
+
+// A quick look first, then the full number of games, then the versions kept for comparison,
+// then the bench on the play and on the draw.
 async function play() {
   const id = ++runId;
   pool?.cancel();
   $('suggest').disabled = false;
+  $('findCut').disabled = false;
   const s = settings();
   const quick = { ...s, games: 2000 };
   const mine = counts;
   const base = fromNames(tuner, compared().names);
   $('odds').classList.add('stale');
+  $('playDraw').classList.add('stale');
   try {
     if (!results.has(keyOf(mine, s))) {
       $('status').textContent = 'Playing…';
@@ -318,6 +336,10 @@ async function play() {
       if (id !== runId) return;
       drawVersions();
     }
+    const sides = await playDraw(mine, s);
+    if (id !== runId) return;
+    $('playDraw').innerHTML = playDrawTable(sides);
+    $('playDraw').classList.remove('stale');
   } catch (err) {
     if (err.cancelled || id !== runId) return;
     // A pool that lost a worker stays broken, so the next change starts a new one.
@@ -329,12 +351,6 @@ async function play() {
 }
 
 const VERDICT = { better: ['up', 'Better'], worse: ['down', 'Worse'], close: ['muted', 'Too close to call'] };
-function change(a, b, isPct, lowerIsBetter) {
-  const d = (a - b) * (isPct ? 100 : 1);
-  if (Math.abs(d) < 0.05) return '<span class="muted">same</span>';
-  return `<span class="${(d > 0) !== !!lowerIsBetter ? 'up' : 'down'}">${d > 0 ? '+' : '−'}${Math.abs(d).toFixed(1)}${isPct ? ' pts' : ''}</span>`;
-}
-
 function drawOdds(a, b, isSame) {
   $('odds').classList.remove('stale');
   const name = `“${esc(compared().name)}”`;
@@ -463,6 +479,45 @@ $('swaps').addEventListener('click', (e) => {
   setCounts(next);
 });
 
+// ---- Cutting a land ----
+
+function clearCuts() {
+  $('cuts').innerHTML = '';
+  $('cutStatus').textContent = '';
+}
+
+$('findCut').addEventListener('click', async () => {
+  const s = settings();
+  const id = ++runId; // takes the threads over from any game still running
+  pool?.cancel();
+  $('findCut').disabled = true;
+  $('suggest').disabled = false;
+  clearCuts();
+  try {
+    const locked = new Set(readJson('manabase-locks') ?? []);
+    const stays = (i) => locked.has(cardKey(tuner.cards[i].name)) || locked.has(cardKey(front(tuner.cards[i].name)));
+    const cut = await findCut(tuner.model, playedCounts(tuner, counts), {
+      filler: tuner.filler, stays, games: s.games, wantLands: tuner.wantLands, comboOpts: comboOpts(counts, s),
+      onProgress: (t) => { if (id === runId) $('cutStatus').textContent = `${t}…`; },
+    }, getPool());
+    if (id !== runId) return;
+    $('cutStatus').textContent = '';
+    $('cuts').innerHTML = cutCards(cut, { lands: landTotal(tuner, counts), name: (i) => tuner.cards[i].name, buttons: true });
+    play();
+  } catch (err) {
+    if (err.cancelled || id !== runId) return;
+    $('cutStatus').textContent = `Error: ${err.message}`;
+    console.error(err);
+  } finally {
+    if (id === runId) $('findCut').disabled = false;
+  }
+});
+
+$('cuts').addEventListener('click', (e) => {
+  const i = e.target.dataset.cut ? indexOf(e.target.dataset.cut) : -1;
+  if (i >= 0) step(i, -1);
+});
+
 // ---- Buttons and settings ----
 
 for (const id of ['lands', 'spells']) $(id).addEventListener('click', (e) => {
@@ -494,13 +549,13 @@ $('budget').addEventListener('input', () => { saveBudget(); if (tuner) drawCost(
 $('owned').addEventListener('change', () => { saveBudget(); if (tuner) { drawBench(); drawVersions(); } });
 $('currency').addEventListener('change', () => { saveBudget(); if (tuner) loadLands(tuner.format).then(drawVersions); drawBench(); });
 $('format').addEventListener('change', () => { write('manabase-format', $('format').value); load(); });
-for (const id of ['play', 'games', 'comboTurns']) $(id).addEventListener('change', () => { if (tuner) play(); });
+for (const id of ['play', 'games', 'comboTurns']) $(id).addEventListener('change', () => { if (tuner) { clearCuts(); play(); } });
 let typing = null;
 $('combo').addEventListener('input', () => {
   write('manabase-combo', $('combo').value);
   drawCombo();
   clearTimeout(typing);
-  typing = setTimeout(() => { if (tuner) play(); }, 600);
+  typing = setTimeout(() => { if (tuner) { clearCuts(); play(); } }, 600);
 });
 
 function listSaved() {
