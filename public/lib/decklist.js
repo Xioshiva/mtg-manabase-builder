@@ -2,7 +2,7 @@
 // Cards under a Sideboard/Side header go to the sideboard, as do "SB: 2 Negate" lines
 // and, when there are no section headers (MTGO style), everything after the first blank
 // line that follows main deck cards. Companion and Maybeboard sections are kept apart so
-// rewriting the list gives them back unchanged.
+// rewriting the list gives them back unchanged. Arena's "About" section (the deck's name) is skipped.
 export function parseDecklist(text) {
   const main = new Map();
   const commander = new Map();
@@ -16,6 +16,7 @@ export function parseDecklist(text) {
   for (const raw of text.split(/\r?\n/)) {
     let line = raw.trim();
     if (!line) {
+      if (section === 'about') section = 'main';
       if (!sawHeader && sawCards && section === 'main') section = 'sideboard';
       continue;
     }
@@ -23,8 +24,10 @@ export function parseDecklist(text) {
     const header = line.toLowerCase().replace(/[:\s]+$/, '');
     if (['deck', 'main', 'main deck', 'maindeck', 'mainboard'].includes(header)) { section = 'main'; sawHeader = true; continue; }
     if (['sideboard', 'side'].includes(header)) { section = 'sideboard'; sawHeader = true; continue; }
+    if (header === 'about') { section = 'about'; continue; }
     if (header === 'companion' || header === 'maybeboard') { section = header; sawHeader = true; continue; }
     if (header === 'commander' || header === 'commanders') { section = 'commander'; sawHeader = true; continue; }
+    if (section === 'about') continue;
     const sb = /^sb:\s*/i.test(line);
     if (sb) line = line.replace(/^sb:\s*/i, '');
     if (!line) continue;
@@ -53,6 +56,8 @@ export function cleanName(s) {
     name = name
       .replace(/\s+\([A-Z0-9]{2,6}\)\s*[\w-]*\s*$/i, '') // (SET) 123
       .replace(/\s+\[[^\]]+\]\s*$/, '')
+      .replace(/\s+<[^>]+>\s*$/, '') // <extended>, MTGGoldfish's printings
+      .replace(/\s+\(F\)\s*$/, '') // (F), MTGGoldfish's foils
       .replace(/\s+\*[A-Z]+\*\s*$/i, '') // *F* foil markers
       .replace(/\s*\/\/?\s*.*$/, '') // keep the front face of "A // B" or MTGTop8's "A/B"
       .trim();
