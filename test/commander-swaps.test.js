@@ -5,6 +5,7 @@ import { normalizeCard, isKeeper, landColors, basicLandDef } from '../public/lib
 import { isOfferable, isGoodDual, keepOwnDuals, WORTH_A_CARD, pairedGain } from '../public/lib/optimize.js';
 import { inlineSimulator } from '../public/lib/pool.js';
 import { createTuner, suggestSwaps } from '../public/lib/tune.js';
+import { runAnalysis } from '../public/lib/analysis.js';
 import { parseDecklist, cardKey } from '../public/lib/decklist.js';
 import { getFormat } from '../public/lib/formats.js';
 import { card, spell } from './helpers.js';
@@ -54,6 +55,36 @@ test('a Pathway comes back for a slightly better dual, but not when it costs a p
   const [a, b] = await inlineSimulator.simulateMany(poor, [better, kept], { games: 2000, seed: 779 });
   assert.ok(pairedGain(a, b).gain > -WORTH_A_CARD);
   assert.equal(kept.reduce((x, y) => x + y), better.reduce((x, y) => x + y), 'the same number of cards');
+});
+
+test('a whole set of own duals comes back, with few games played, with and without basics', async () => {
+  for (const basics of [12, 0]) {
+    const duals = (kind, count) => Array.from({ length: 8 }, (_, i) => land(`${kind} Dual ${i}`, kind === 'Own' ? 'This land enters tapped unless you control two or more other lands.\n{T}: Add {U} or {R}.' : '{T}: Add {U} or {R}.', count));
+    const cards = [...duals('Own', 1), ...duals('New', 0), { ...basicLandDef('U'), count: basics }, { ...basicLandDef('R'), count: basics },
+      land('Filler Land', '{T}: Add {U} or {R}.', 28 - 2 * basics), spell('Blue', '{1}{U}', 2, 32), spell('Red', '{1}{R}', 2, 31)];
+    const own = cards.map((d) => d.count);
+    const found = own.map((n, i) => (i < 8 ? 0 : i < 16 ? 1 : n));
+    let games = 0;
+    const sim = { ...inlineSimulator, simulateMany: (m, v, o) => { games += v.length * o.games; return inlineSimulator.simulateMany(m, v, o); } };
+    const kept = await keepOwnDuals({ cards, format: commander }, own, found, { deckColors: ['U', 'R'], games: 1000, sim, simOpts: {} });
+    assert.deepEqual(kept, own, `${basics} basics of each color`);
+    assert.ok(games <= 30000, `${games} games`); // every pair in full would be 204,000
+  }
+});
+
+test('the suggestion keeps the own duals and fits the other lands around them', async () => {
+  const dual = (kind, i) => ({ name: `${kind} Dual ${i}`, type_line: 'Land', mana_cost: '', cmc: 0, oracle_text: '{T}: Add {U} or {R}.', color_identity: ['U', 'R'] });
+  const own = [0, 1, 2, 3, 4, 5].map((i) => normalizeCard(dual('Own', i), 1));
+  const model = { format: getFormat('duel'), cards: [...own, { ...basicLandDef('U'), count: 32 }, spell('Blue', '{1}{U}', 2, 31), spell('Red', '{1}{R}', 2, 31)] };
+  const stages = [];
+  const r = await runAnalysis({ model, games: 400, candidateCards: [0, 1, 2, 3].map((i) => dual('New', i)), onProgress: (p) => stages.push(p.stage) });
+  const count = (name) => r.suggested.lands.find((l) => l.name === name)?.count ?? 0;
+  for (const d of own) assert.equal(count(d.name), 1, `${d.name} stays`);
+  for (const i of [0, 1, 2, 3]) assert.equal(count(`New Dual ${i}`), 1, `New Dual ${i} replaces a basic`);
+  assert.ok(count('Mountain') > 5, `${count('Mountain')} Mountains`);
+  assert.equal(r.suggested.lands.reduce((n, l) => n + l.count, 0), 38);
+  assert.ok(stages.includes('Fitting the other lands around your own duals'));
+  assert.deepEqual(r.suggested.locked, [], 'holding the duals in place is not reported as a lock');
 });
 
 test('Find swaps offers new duals to a deck that already plays more duals than it considers', async () => {

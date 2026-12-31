@@ -5,7 +5,9 @@ export const COLOR_ORDER = ['W', 'U', 'B', 'R', 'G'];
 export const ANY_COLOR = 31;
 export const COLOR_NAMES = { W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green', C: 'Colorless' };
 
+const COUNT = Uint8Array.from({ length: 64 }, (_, m) => { let c = 0; for (; m; m &= m - 1) c++; return c; });
 export function popcount(m) {
+  if (m < 64) return COUNT[m];
   let c = 0;
   while (m) { m &= m - 1; c++; }
   return c;
@@ -74,8 +76,15 @@ function assignPips(sources, pips, order) {
 // colored pips, e.g. lands whose colored mana costs life.
 export function payCost(sources, cost, penalty) {
   const tb = cost.twobrid.length;
-  const weight = (i) => popcount(sources[i]) + (penalty ? penalty[i] * 8 : 0);
-  const order = sources.map((_, i) => i).sort((a, b) => weight(a) - weight(b));
+  if (sources.length < cost.pips.length + tb + cost.generic) return null;
+  // Lightest first; equals keep their order. An insertion sort, because this runs constantly.
+  const order = [], weights = [];
+  for (let i = 0; i < sources.length; i++) {
+    const w = popcount(sources[i]) + (penalty ? penalty[i] * 8 : 0);
+    let k = i;
+    for (; k > 0 && weights[k - 1] > w; k--) { weights[k] = weights[k - 1]; order[k] = order[k - 1]; }
+    weights[k] = w; order[k] = i;
+  }
   // Each twobrid pip is paid either with its color or with two generic.
   for (let combo = 0; combo < 1 << tb; combo++) {
     const pips = cost.pips.slice();
@@ -98,6 +107,16 @@ export function payCost(sources, cost, penalty) {
   return null;
 }
 
+// Whether `sources` can pay `cost`: payCost() without working out how, for the many checks that
+// only ask that.
 export function canPay(sources, cost) {
-  return payCost(sources, cost) !== null;
+  const { pips } = cost;
+  if (cost.twobrid.length) return payCost(sources, cost) !== null;
+  if (sources.length < pips.length + cost.generic) return false;
+  if (!pips.length) return true;
+  const first = pips[0];
+  for (let k = 1; k < pips.length; k++) if (pips[k] !== first) return payCost(sources, cost) !== null;
+  let n = 0;
+  for (let i = 0; i < sources.length; i++) if (sources[i] & first && ++n >= pips.length) return true;
+  return false;
 }

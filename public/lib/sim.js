@@ -3,7 +3,7 @@
 // biggest spells the lands can pay for. It measures land drops, whether each spell
 // could be cast on curve, and how much mana actually got used.
 import { makeRng, shuffle } from './rng.js';
-import { payCost, popcount, COLOR_ORDER, COLOR_BITS, ANY_COLOR } from './mana.js';
+import { payCost, canPay, popcount, COLOR_ORDER, COLOR_BITS, ANY_COLOR } from './mana.js';
 import { canFind, fitsKind, hasType } from './cards.js';
 import { payAll } from './combo.js';
 
@@ -335,6 +335,23 @@ export function simulateChunks(model, opts, from, to) {
     return { masks, refs, penalty, slots };
   }
 
+  // sourcesFor().masks alone, for the checks that only ask what could be paid.
+  function masksFor(kind, includeTapped) {
+    const masks = [];
+    const from = (list, isLand) => {
+      for (let n = 0; n < list.length; n++) {
+        const x = list[n];
+        if ((!isLand && !x.isSource) || !ready(x) || (x.etbTapped && !ahead)) continue;
+        if (includeTapped || !x.tapped) { const m = srcMask(x, kind, false); if (m) masks.push(m); }
+        const extra = extraMana(x, kind, includeTapped);
+        for (let j = 0; j < extra.length; j++) if (includeTapped || !(x.usedExtra & (1 << j))) masks.push(extra[j]);
+      }
+    };
+    from(bf, true);
+    from(perms, false);
+    return masks;
+  }
+
   const isType = (typeLine, words) => words.some((w) => hasType(typeLine, w));
   // Whether the "behold a X" / "sacrifice an X" alternative to the extra mana is available.
   function canSkipExtra(ex, d, skipPos) {
@@ -592,12 +609,12 @@ export function simulateChunks(model, opts, from, to) {
       const alt = i < hand.length ? altCostOf(d) : null;
       if ((d.spell.noCost || d.spell.cmc <= best) && !(alt && d.spell.curveTurn > best)) continue;
       const kind = payKind[pool[i]];
-      const masks = cache[kind] || (cache[kind] = sourcesFor(kind, nextTurn).masks);
+      const masks = cache[kind] || (cache[kind] = masksFor(kind, nextTurn));
       if (!d.spell.noCost && d.spell.cmc > best) {
         const cost = effectiveCost(d, skipPos);
-        if (manaNeeded(cost) <= masks.length && payCost(masks, cost)) { best = d.spell.cmc; continue; }
+        if (canPay(masks, cost)) { best = d.spell.cmc; continue; }
       }
-      if (alt && d.spell.curveTurn > best && manaNeeded(alt) <= masks.length && payCost(masks, alt)) best = d.spell.curveTurn;
+      if (alt && d.spell.curveTurn > best && canPay(masks, alt)) best = d.spell.curveTurn;
     }
     if (extra) bf.pop();
     return best;
@@ -835,7 +852,7 @@ export function simulateChunks(model, opts, from, to) {
     // next turn: with Territorial Kavu ({R}{G}) in hand, fetch red or green first, not Watery
     // Grave.
     const now = Math.max(...plays.map((p) => p.score));
-    const cap = nextTurnCap();
+    const cap = plays.length > 1 ? nextTurnCap() : 0;
     for (const p of plays) {
       if (cap && p.score > now - AHEAD * cap) {
         const before = grant;
@@ -1588,7 +1605,7 @@ export function simulateChunks(model, opts, from, to) {
     const b = weighted(defs, tracked, d(st.inHand, snap.inHand), d(st.onCurve, snap.onCurve), d(st.enough, snap.enough), d(st.onCurveGivenEnough, snap.given));
     // The score() of this batch alone, for telling a real difference between two decks from noise.
     b.mana = (st.spent[turns] - snap.spent) / batchGames;
-    b.score = b.castOnCurve + 0.004 * b.mana - 0.003 * (st.life - snap.life) / batchGames;
+    b.score = b.goal + 0.004 * b.mana - 0.003 * (st.life - snap.life) / batchGames;
     if (combo) {
       let w = 0;
       for (let t = 1; t <= turns; t++) { w += st.comboWin[t] - snap.win[t]; snap.win[t] = st.comboWin[t]; }
@@ -1707,8 +1724,8 @@ export function simulateChunks(model, opts, from, to) {
       for (const ci of watched) {
         if (couldCast[ci]) continue;
         const kind = payKind[ci];
-        const all = allBy[kind] || (allBy[kind] = sourcesFor(kind, true).masks);
-        if (payCost(all, effectiveCost(defs[ci], -1)) !== null) markCastable(ci);
+        const all = allBy[kind] || (allBy[kind] = masksFor(kind, true));
+        if (canPay(all, effectiveCost(defs[ci], -1))) markCastable(ci);
       }
       const castable = command.length ? hand.concat(command) : hand;
       for (let i = 0; i < castable.length; i++) {
@@ -1717,10 +1734,10 @@ export function simulateChunks(model, opts, from, to) {
         if (!d.spell || !trackedSet[ci] || curveTurn(d) !== turn || seenTurn[ci] === turn) continue;
         seenTurn[ci] = turn;
         const kind = payKind[ci];
-        const all = allBy[kind] || (allBy[kind] = sourcesFor(kind, true).masks);
+        const all = allBy[kind] || (allBy[kind] = masksFor(kind, true));
         const enough = bf.length >= turn;
         const alt = i < hand.length ? altCostOf(d) : null;
-        const ok = (!!alt && payCost(all, alt) !== null) || (!d.spell.noCost && payCost(all, effectiveCost(d, i < hand.length ? i : -1)) !== null);
+        const ok = (!!alt && canPay(all, alt)) || (!d.spell.noCost && canPay(all, effectiveCost(d, i < hand.length ? i : -1)));
         st.inHand[ci]++;
         if (enough) st.enough[ci]++;
         if (ok) { st.onCurve[ci]++; if (enough) st.onCurveGivenEnough[ci]++; }
@@ -1814,16 +1831,24 @@ function comboSummary(st, games, turns, batches) {
 // spells that are usually cast for free (Force of Will).
 const headlineWeight = (d) => (d.spell.costReduction && !d.spell.domain || d.spell.free ? 0 : d.count);
 
+// The player's key cards (d.key) together make up half of the goal when manabases are compared,
+// and the average spell the other half. A smaller share (a quarter, a third) left the starred card
+// of a test deck less castable than before. Without key cards (keyCurve null) it is the average.
+export const KEY_SHARE = 0.5;
+export const withKeys = (castOnCurve, keyCurve) => (keyCurve === null ? castOnCurve : (1 - KEY_SHARE) * castOnCurve + KEY_SHARE * keyCurve);
+
 // Copy-weighted average of per-spell rates from raw counts (arrays aligned with `tracked`).
 function weighted(defs, tracked, inHand, onCurve, enough, given) {
-  let w = 0, s = 0, s2 = 0;
+  let w = 0, s = 0, s2 = 0, kw = 0, ks = 0;
   tracked.forEach((i, k) => {
     const c = headlineWeight(defs[i]);
+    if (defs[i].key) { kw += defs[i].count; ks += defs[i].count * (inHand[k] ? onCurve[k] / inHand[k] : 0); }
     w += c;
     s += c * (inHand[k] ? onCurve[k] / inHand[k] : 0);
     s2 += c * (enough[k] ? given[k] / enough[k] : 0);
   });
-  return { castOnCurve: w ? s / w : 0, colorConsistency: w ? s2 / w : 0 };
+  const castOnCurve = w ? s / w : 0;
+  return { castOnCurve, goal: withKeys(castOnCurve, kw ? ks / kw : null), colorConsistency: w ? s2 / w : 0 };
 }
 
 function batchMoe(batches, key, fallback) {
@@ -1855,6 +1880,7 @@ function summarize(st, defs, tracked, extra, curveTurn) {
       curveTurn: curveTurn(defs[i]),
       copies: defs[i].count,
       commander: !!defs[i].commander,
+      key: !!defs[i].key,
       isDraw: !!defs[i].spell.effect,
       costReduction: !!defs[i].spell.costReduction,
       domain: !!defs[i].spell.domain,
@@ -1872,8 +1898,9 @@ function summarize(st, defs, tracked, extra, curveTurn) {
     };
   });
   // Weighted averages. The independent-spells margin is only a fallback for tiny runs.
-  let w = 0, s = 0, s2 = 0, v = 0, v2 = 0;
+  let w = 0, s = 0, s2 = 0, v = 0, v2 = 0, kw = 0, ks = 0;
   for (const sp of spells) {
+    if (sp.key) { kw += sp.copies; ks += sp.copies * sp.onCurve; }
     const c = sp.costReduction && !sp.domain || sp.free ? 0 : sp.copies;
     w += c; s += c * sp.onCurve; s2 += c * sp.onCurveGivenEnough;
     v += (c * sp.onCurveMoe) ** 2; v2 += (c * sp.onCurveGivenEnoughMoe) ** 2;
@@ -1899,6 +1926,7 @@ function summarize(st, defs, tracked, extra, curveTurn) {
     mdfcAsLandPerGame: st.mdfcAsLand / g,
     lifePaidPerGame: st.life / g,
     castOnCurve: w ? s / w : 0,
+    goal: withKeys(w ? s / w : 0, kw ? ks / kw : null),
     castOnCurveMoe: batchMoe(st.batches, 'castOnCurve', w ? Math.sqrt(v) / w : 0),
     colorConsistency: w ? s2 / w : 0,
     colorConsistencyMoe: batchMoe(st.batches, 'colorConsistency', w ? Math.sqrt(v2) / w : 0),
@@ -1908,11 +1936,12 @@ function summarize(st, defs, tracked, extra, curveTurn) {
   };
 }
 
-// Single number used to compare manabases: how often spells are castable on curve,
+// Single number used to compare manabases: how often spells are castable on curve (key cards
+// count for more, see withKeys),
 // plus a small reward for mana actually used (punishes tapped lands and stumbles),
 // minus a small cost for life paid to shocks and painlands.
 // For a combo run it is how early and how often the combo comes together.
 export function score(result) {
   if (result.combo) return result.combo.score;
-  return result.castOnCurve + 0.004 * result.manaSpent - 0.003 * result.lifePaidPerGame;
+  return result.goal + 0.004 * result.manaSpent - 0.003 * result.lifePaidPerGame;
 }

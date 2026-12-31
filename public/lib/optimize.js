@@ -3,7 +3,7 @@
 // best in simulation. All candidates are simulated on the same shuffles (same seed)
 // so differences come from the lands, not from luck. `sim` (see pool.js) runs the
 // simulations, on several threads when it can.
-import { score, landsWanted } from './sim.js';
+import { score } from './sim.js';
 import { inlineSimulator } from './pool.js';
 import { COLOR_ORDER, COLOR_BITS, popcount } from './mana.js';
 import { landColors, isKeeper } from './cards.js';
@@ -43,27 +43,62 @@ export function isGoodDual(L, deckColors, format) {
   return popcount(landMaskOf(L) & deckColors.reduce((m, c) => m | COLOR_BITS[c], 0)) >= 2;
 }
 
+// Playing every swap of a big land list takes too long: 30 lands make 900 of them. This plays each
+// land against the deck's main basic instead, once going out (`outs`) and once coming in (`ins`),
+// and adds the two up. Resolves to a function that guesses the gain of a swap (from, to), or to
+// null when the deck has no basic to compare with. `run` plays a list of land counts.
+async function sketchSwaps(cards, counts, outs, ins, run) {
+  const ref = cards.map((d, i) => i).filter((i) => cards[i].land?.isBasic && counts[i] > 0).sort((a, b) => counts[b] - counts[a])[0];
+  if (ref === undefined) return null;
+  const moved = (from, to) => { const c = counts.slice(); c[from]--; c[to]++; return c; };
+  outs = outs.filter((i) => i !== ref && counts[i] > 0);
+  ins = ins.filter((i) => i !== ref);
+  const [now, ...rs] = (await run([counts, ...outs.map((i) => moved(i, ref)), ...ins.map((i) => moved(ref, i))])).map(score);
+  const out = new Map(outs.map((i, k) => [i, rs[k] - now]));
+  const into = new Map(ins.map((i, k) => [i, rs[outs.length + k] - now]));
+  return (from, to) => (out.get(from) ?? 0) + (into.get(to) ?? 0);
+}
+
 // Puts the deck's own good duals (`own`: its counts) back into the lands a search found, in place
 // of a land it added, wherever that costs less than WORTH_A_CARD. Resolves to the new counts.
 export async function keepOwnDuals(model, own, found, { deckColors, games, seed = 779, sim, simOpts, floor = null, budget = null }) {
   const { cards, format } = model;
+  const run = (variants, n) => sim.simulateMany(model, variants, { ...simOpts, games: n, seed });
   let counts = found.slice();
-  for (;;) {
-    const back = [];
-    cards.forEach((d, i) => {
-      if (counts[i] >= own[i] || !isGoodDual(d.land, deckColors, format)) return;
-      cards.forEach((e, j) => {
-        if (!e.land || counts[j] <= own[j]) return;
-        const c = counts.slice();
-        c[i]++; c[j]--;
-        if (keepsFloor(cards, counts, c, floor) && (!budget || budget.fits(c))) back.push(c);
-      });
+  const moved = (c, [from, to]) => { const next = c.slice(); next[from]--; next[to]++; return next; };
+  const allowed = (c, step) => { const next = moved(c, step); return keepsFloor(cards, c, next, floor) && (!budget || budget.fits(next)); };
+  // The swaps [added land, own dual] that are still open.
+  const open = (c) => {
+    const backs = [];
+    cards.forEach((d, to) => {
+      if (c[to] >= own[to] || !isGoodDual(d.land, deckColors, format)) return;
+      cards.forEach((e, from) => { if (e.land && c[from] > own[from] && allowed(c, [from, to])) backs.push([from, to]); });
     });
-    if (!back.length) return counts;
-    const [now, ...rs] = await sim.simulateMany(model, [counts, ...back], { ...simOpts, games, seed });
-    const best = rs.map((r, k) => ({ c: back[k], gain: pairedGain(now, r).gain })).sort((a, b) => b.gain - a.gain)[0];
-    if (best.gain <= -WORTH_A_CARD) return counts;
-    counts = best.c;
+    return backs;
+  };
+  for (;;) {
+    const backs = open(counts);
+    if (!backs.length) return counts;
+    const unique = (k) => [...new Set(backs.map((x) => x[k]))];
+    const guess = backs.length > 5 ? await sketchSwaps(cards, counts, unique(0), unique(1), (v) => run(v, Math.ceil(games / 10))) : null;
+    const best = (list) => (guess ? list.map((x) => ({ x, g: guess(...x) })).sort((a, b) => b.g - a.g).map((y) => y.x) : list);
+    // The best-looking swaps on top of each other: keep them up to the first that costs too much.
+    const chain = [counts];
+    while (chain.length <= 6) {
+      const [step] = best(open(chain.at(-1)));
+      if (!step) break;
+      chain.push(moved(chain.at(-1), step));
+    }
+    const rs = await run(chain, games);
+    let k = 0;
+    while (k + 1 < chain.length && pairedGain(rs[k], rs[k + 1]).gain > -WORTH_A_CARD) k++;
+    if (!k) {
+      // Not even the first. The guess can be off, so look at the runners-up before giving up.
+      const others = (guess ? best(backs).slice(1, 8) : backs.slice(1)).map((x) => moved(counts, x));
+      const gains = others.length ? (await run(others, games)).map((r, j) => ({ c: others[j], gain: pairedGain(rs[0], r).gain })).sort((a, b) => b.gain - a.gain) : [];
+      if (!gains.length || gains[0].gain <= -WORTH_A_CARD) return counts;
+      counts = gains[0].c;
+    } else counts = chain[k];
   }
 }
 
@@ -124,6 +159,27 @@ export function pickOnBudget(cards, deckColors, max, budget, landCount, maxCopie
   return [...own, ...[...new Set([...cheap, ...fresh])].slice(0, max)];
 }
 
+// The same simulator, but it remembers what it has played. Two searches of one deck often end in
+// the same place, and then the second one gets its last steps for free. Only for one `model` card
+// list and one set of slots: the memory goes by card counts.
+export function rememberGames(sim) {
+  const known = new Map();
+  return {
+    ...sim,
+    async simulateMany(model, variants, opts) {
+      const { games, seed, play, turns, combo } = opts;
+      const settings = `${games}|${seed}|${play}|${turns}|${!!combo}|`;
+      const keys = variants.map((counts) => settings + counts.join());
+      const fresh = [...new Set(keys)].filter((k) => !known.has(k));
+      const played = fresh.length ? await sim.simulateMany(model, fresh.map((k) => variants[keys.indexOf(k)]), opts) : [];
+      fresh.forEach((k, i) => known.set(k, played[i]));
+      return keys.map((k) => known.get(k));
+    },
+  };
+}
+
+const SKETCH_KEEP = 60;
+
 export async function optimizeLands(model, opts = {}) {
   const {
     games = 4000, quickGames = 400, seed = 777, maxIter = 40, maxCopies = 4, confirm = 5, pairFrom = 12,
@@ -141,7 +197,7 @@ export async function optimizeLands(model, opts = {}) {
     const flex = new Set();
     cards.forEach((d, i) => { if (d.land && !d.locked && (d.land.isBasic || d.count > 0)) flex.add(i); });
     const picks = budget ? pickOnBudget(cards, deckColors, max, budget, cards.reduce((n, d) => n + (d.land ? d.count : 0), 0), maxCopies)
-      : pickCandidates(cards, deckColors, max, (i) => cards[i].count > 0 || isOfferable(cards[i].land, model.format));
+      : pickCandidates(cards, deckColors, max, (i) => !cards[i].locked && (cards[i].count > 0 || isOfferable(cards[i].land, model.format)));
     for (const i of picks) if (!cards[i].locked) flex.add(i);
     return [...flex];
   });
@@ -155,17 +211,42 @@ export async function optimizeLands(model, opts = {}) {
   // Steps are screened on one set of shuffles and confirmed on another, so a step
   // that only looked good by luck in the screen doesn't get accepted.
   const run = (variants, n, sd) => sim.simulateMany(base, variants, { ...simOpts, games: n, seed: sd });
-  const screen = async (steps) => {
-    const s = (await run(steps.map(apply), quickGames, seed)).map(score);
+  const rank = async (steps, n) => {
+    const s = (await run(steps.map(apply), n, seed)).map(score);
     return steps.map((step, k) => ({ step, s: s[k] })).sort((a, b) => b.s - a.s).map((x) => x.step);
   };
+  // Commander decks have the longest lists, so there only the swaps that look best in a sketch are
+  // played themselves. With four copies the lists are shorter, and playing them all finds slightly
+  // better lands (0.2 points on a five-color deck).
+  const sketch = async (swaps, flexList) => {
+    const guess = maxCopies > 1 || flexList.length * 8 > swaps.length ? null : await sketchSwaps(cards, counts, flexList, flexList, (v) => run(v, quickGames, seed));
+    if (!guess) return screen(swaps);
+    const ranked = swaps.map((step) => ({ step, g: guess(...step[0]) })).sort((a, b) => b.g - a.g).map((x) => x.step);
+    return [...await rank(ranked.slice(0, SKETCH_KEEP), quickGames), ...ranked.slice(SKETCH_KEEP)];
+  };
+  // A long list gets half the games first, and only its better part the rest.
+  const screen = async (steps) => {
+    const keep = Math.max(24, Math.ceil(steps.length / 3));
+    if (steps.length < keep * 1.5) return rank(steps, quickGames);
+    const rough = await rank(steps, Math.ceil(quickGames / 2));
+    return [...await rank(rough.slice(0, keep), quickGames), ...rough.slice(keep)];
+  };
   const bestOf = async (steps) => {
-    let best = null;
-    (await run(steps.map(apply), games, seed + 1)).forEach((r, k) => {
+    // Most steps are no better, and a quarter of the games is enough to see that for the clear
+    // cases and to pick the few that deserve all of them.
+    if (steps.length && games >= 2000) {
+      const n = Math.ceil(games / 4);
+      const [now, ...tries] = await run([counts, ...steps.map(apply)], n, seed + 1);
+      steps = steps.map((step, k) => ({ step, ...pairedGain(now, tries[k]) })).filter((x) => x.gain + 2 * x.se > minGain)
+        .sort((a, b) => b.gain - a.gain).slice(0, confirm).map((x) => x.step);
+    }
+    const good = [];
+    (steps.length ? await run(steps.map(apply), games, seed + 1) : []).forEach((r, k) => {
       const { gain, se } = pairedGain(current, r);
-      if (gain > Math.max(minGain, 2 * se) && (!best || gain > best.gain)) best = { gain, r, step: steps[k] };
+      if (gain > Math.max(minGain, 2 * se)) good.push({ gain, r, step: steps[k] });
     });
-    return best;
+    good.sort((a, b) => b.gain - a.gain);
+    return good.length ? { ...good[0], others: good.slice(1).map((x) => x.step) } : null;
   };
 
   let [current] = await run([counts], games, seed + 1);
@@ -183,7 +264,7 @@ export async function optimizeLands(model, opts = {}) {
       }
     }
     if (!swaps.length) break;
-    const ranked = await screen(swaps);
+    const ranked = await sketch(swaps, flexList);
     let best = await bestOf(ranked.filter(fits).slice(0, confirm));
     if (!best) {
       // No single swap helps. Two together still can: a second check land pays off only once
@@ -214,6 +295,27 @@ export async function optimizeLands(model, opts = {}) {
     }
     counts = apply(best.step);
     current = best.r;
+    // A swap worth making once is often worth making again: try up to three more of it right away.
+    // Where it can't be repeated (single copies), try the other good swaps on top of it instead.
+    const more = [];
+    for (let k = 1; k <= 3; k++) {
+      const step = Array(k).fill(best.step).flat();
+      if (!allowed(step) || !fits(step)) break;
+      more.push(step);
+    }
+    if (!more.length) {
+      let step = [];
+      for (const x of best.others) if (allowed([...step, ...x]) && fits([...step, ...x])) more.push(step = [...step, ...x]);
+    }
+    const again = more.length ? await run(more.map(apply), games, seed + 1) : [];
+    let next = counts;
+    for (let k = 0; k < again.length; k++) {
+      const { gain, se } = pairedGain(current, again[k]);
+      if (gain <= Math.max(minGain, 2 * se)) break;
+      next = apply(more[k]);
+      current = again[k];
+    }
+    counts = next;
   }
   cards.forEach((d, i) => { d.count = counts[i]; });
   return { cards, startScore: start, finalScore: score(current) };
@@ -225,62 +327,4 @@ export function fillerSpell() {
     name: '(filler spell)', filler: true, count: 0, land: null, mdfcLand: null, notes: [],
     spell: { cost: { generic: 2, pips: [], twobrid: [], x: 0 }, cmc: 2, isCreature: true, effect: null },
   };
-}
-
-// Re-run the deck with a few more or fewer lands. Extra lands replace the most
-// expensive spell; fewer lands are replaced by a colorless two-mana filler spell.
-export async function landCountSweep(model, deltas, opts = {}) {
-  const tried = [];
-  const wantLands = landsWanted(model.cards);
-  const filler = fillerSpell();
-  const base = [...cloneCards(model.cards), filler];
-  // For a combo deck, cut a card that does nothing for the combo if there is one.
-  const pieces = new Set((opts.comboOpts?.combo.lines ?? []).flatMap((l) => l.needs.map((n) => n.ci)));
-  const cutOrder = (d, i) => (pieces.has(i) ? -1000 : 0) - (pieces.size && (d.spell.effect || d.spell.find || d.spell.mana || d.spell.etbMana) ? 100 : 0) + d.spell.cmc;
-  for (const delta of deltas) {
-    const cards = cloneCards(base);
-    const fillerIdx = cards.length - 1;
-    const basics = () => cards.map((d, i) => i).filter((i) => cards[i].land && cards[i].land.isBasic && cards[i].basicColor);
-    let ok = true;
-    for (let k = 0; k < Math.abs(delta); k++) {
-      if (delta > 0) {
-        const b = basics();
-        if (!b.length) { ok = false; break; }
-        b.sort((x, y) => cards[x].count - cards[y].count);
-        cards[b[b.length - 1]].count++;
-        let worst = -1;
-        cards.forEach((d, i) => {
-          if (d.spell && !d.filler && !d.commander && d.count > 0 && (worst < 0 || cutOrder(d, i) > cutOrder(cards[worst], worst))) worst = i;
-        });
-        if (worst < 0) { ok = false; break; }
-        cards[worst].count--;
-      } else {
-        const b = basics().filter((i) => cards[i].count > 0);
-        if (!b.length) { ok = false; break; }
-        b.sort((x, y) => cards[y].count - cards[x].count);
-        cards[b[0]].count--;
-        cards[fillerIdx].count++;
-      }
-    }
-    if (!ok) continue;
-    tried.push({ delta, lands: cards.reduce((a, d) => a + (d.land ? d.count : 0), 0), counts: cards.map((d) => d.count) });
-  }
-  const sim = opts.sim ?? inlineSimulator;
-  const results = await sim.simulateMany({ ...model, cards: base }, tried.map((t) => t.counts), {
-    turns: 7, play: 'both', ...opts.simOpts, games: opts.games ?? 3000, seed: opts.seed ?? 99, wantLands,
-  });
-  const forCombo = opts.comboOpts ? await sim.simulateMany({ ...model, cards: base }, tried.map((t) => t.counts), {
-    ...opts.comboOpts, games: opts.games ?? 3000, seed: opts.seed ?? 99,
-  }) : null;
-  return tried.map(({ delta, lands }, k) => {
-    const r = results[k];
-    return {
-      delta, lands,
-      castOnCurve: r.castOnCurve,
-      fourthLandOnTurn4: r.turns[3] ? r.turns[3].hitLandDrop : 0,
-      floodRate: r.floodRate,
-      manaSpent: r.manaSpent,
-      ...(forCombo ? { combo: forCombo[k].combo } : {}),
-    };
-  });
 }

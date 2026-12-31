@@ -2,6 +2,7 @@
 // sources of each color the spells need, from the hypergeometric distribution.
 import { COLOR_ORDER, COLOR_BITS, popcount } from './mana.js';
 import { basicLandDef, landColors } from './cards.js';
+import { playedSize } from './formats.js';
 
 export function deckStats(cards) {
   let spells = 0, cmcSum = 0, cheap = 0, mdfc = 0, lands = 0, nonLandMana = 0;
@@ -19,15 +20,18 @@ export function deckStats(cards) {
 }
 
 export function recommendLandCount(format, stats) {
-  const exact = format.landFormula(stats.avgCmc, stats.cheapDrawOrRamp);
+  const exact = format.landFormula(stats.avgCmc, stats.cheapDrawOrRamp, playedSize(format, stats.spells + stats.lands));
   // Spell//land MDFCs act like roughly half a land each.
   const withMdfc = exact - 0.5 * stats.mdfc;
   return { exact, count: Math.round(withMdfc), mdfcCredit: 0.5 * stats.mdfc };
 }
 
 const logFact = [0];
-for (let i = 1; i <= 200; i++) logFact[i] = logFact[i - 1] + Math.log(i);
-const logC = (n, k) => (k < 0 || k > n ? -Infinity : logFact[n] - logFact[k] - logFact[n - k]);
+const logC = (n, k) => {
+  if (k < 0 || k > n) return -Infinity;
+  while (logFact.length <= n) logFact.push(logFact[logFact.length - 1] + Math.log(logFact.length));
+  return logFact[n] - logFact[k] - logFact[n - k];
+};
 
 // P(at least `need` colored sources | at least `landsNeeded` lands) among `seen` cards.
 export function sourceProbability(deckSize, lands, sources, seen, need, landsNeeded) {
@@ -49,7 +53,8 @@ export function sourcesNeeded(format, landCount, cards, target = 0.9) {
   const why = {};
   // The library is what's left after the commander; partners leave 98 cards.
   const commanders = cards.reduce((a, d) => a + (d.count && d.commander ? d.commander : 0), 0);
-  const library = (format.librarySize ?? format.deckSize) - Math.max(0, commanders - 1);
+  const spells = cards.reduce((a, d) => a + (d.land || d.filler ? 0 : d.count), 0);
+  const library = (format.librarySize ?? playedSize(format, spells + landCount)) - Math.max(0, commanders - 1);
   for (const d of cards) {
     if (!d.count || !d.spell || d.filler) continue;
     // A card played for a cheaper cost first (warp, evoke) needs that cost's colors early.

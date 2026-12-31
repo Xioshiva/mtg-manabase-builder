@@ -64,7 +64,7 @@ function kpis(cur, sug) {
   return `<div class="kpis">${rows.map(([label, get, err, fmt, inv]) => `
     <div class="kpi"><div class="l">${label}</div><div class="v">${fmt(get(main))}${err ? ' ' + pm(err(main), fmt === pct ? (x) => pts(x) : (x) => x.toFixed(1)) : ''}</div>
     ${cur && sug ? `<div class="d">${delta(get(cur), get(sug), fmt === pct ? pct : null, inv)} <span class="muted">yours ${fmt(get(cur))}</span></div>` : ''}</div>`).join('')}</div>
-    <p class="muted">± is the 95% margin of error. Both manabases play the same shuffled games, so the difference between them is more precise than either ± suggests.</p>`;
+    <p class="muted">± is the 95% margin of error.${cur && sug ? ' Both manabases play the same shuffled games, so the difference between them is more precise than either ± suggests.' : ''}</p>`;
 }
 
 const landNames = (rows) => rows.map((x) => `${x.count} ${esc(x.name.split(' // ')[0])}`).join(', ');
@@ -72,6 +72,34 @@ function landChangesText({ changes, rebuilt }, yours) {
   if (!yours) return '';
   if (!changes.in.length && !changes.out.length) return '';
   return `<p class="muted"><b>Out:</b> ${landNames(changes.out) || 'nothing'}. <b>In:</b> ${landNames(changes.in) || 'nothing'}.${rebuilt ? ' Building from scratch beat swapping lands one by one, so more of them change.' : ''}</p>`;
+}
+
+// How many lands to play, in one line at the top.
+function countLine(r) {
+  const a = r.landAdvice;
+  if (!a) return '';
+  const spells = Math.abs(a.count - r.landCount);
+  const range = a.low < a.high ? ` Anything from ${a.low} to ${a.high} plays about as well.` : '';
+  const text = a.why === 'keep' ? (r.currentLands === r.landCount ? `Your ${a.count} lands are the right number.` : `Play ${a.count} lands.`) : `Play ${a.count} lands instead of ${r.landCount}.`;
+  return `<p class="howmany">${text}</p><p class="muted">${a.why === 'fewer' ? `That leaves room for ${spells} more spell${spells === 1 ? '' : 's'}.` : a.why === 'more' ? `Cut ${spells} spell${spells === 1 ? '' : 's'} for ${spells === 1 ? 'it' : 'them'}.` : ''}${range} <a href="#r-count">See why</a>.</p>`;
+}
+
+// Why that many: what the count gains and costs against the ones next to it, or against the deck's.
+function countReason(r) {
+  const a = r.landAdvice, row = (n) => r.sweep.find((s) => s.lands === n);
+  const now = row(r.landCount), to = row(a.count);
+  if (!now || !to) return '';
+  const pts = (x) => `${Math.abs(x * 100).toFixed(1)} points`;
+  const last = r.combo?.optimized && to.combo ? to.combo.turns.length : 0;
+  const against = (x, y) => [ // x compared with y
+    last ? `${x.combo.turns[last - 1].win >= y.combo.turns[last - 1].win ? 'complete the combo by turn ' + last + ' more often' : 'complete the combo by turn ' + last + ' less often'} (${pct(x.combo.turns[last - 1].win)} against ${pct(y.combo.turns[last - 1].win)})` : '',
+    `cast spells on curve ${pts(x.castOnCurve - y.castOnCurve)} ${x.castOnCurve >= y.castOnCurve ? 'more' : 'less'} often`,
+    `flood ${pts(x.floodRate - y.floodRate)} ${x.floodRate > y.floodRate ? 'more' : 'less'} often`,
+  ].filter(Boolean).join(' and ');
+  const lines = a.why === 'keep'
+    ? [row(a.count + 1) && `<li>With one more land you ${against(row(a.count + 1), now)}.</li>`, row(a.count - 1) && `<li>With one fewer you ${against(row(a.count - 1), now)}.</li>`].filter(Boolean)
+    : [`<li>With ${a.count} instead of ${r.landCount} you ${against(to, now)}.</li>`];
+  return `<ul class="notes">${lines.join('')}</ul>`;
 }
 
 // The result in a sentence or two, before all the numbers.
@@ -85,8 +113,11 @@ function verdictText(r, cur, sug) {
     return `<p class="lead">${keep}These lands complete your combo by turn ${main.combo.turns.length} in <b>${pct(win(main))}</b> of games${than(win)}.</p>`;
   }
   const onCurve = (x) => x.sim.castOnCurve;
+  const keys = main.sim.spells.filter((s) => s.key);
+  const was = cur && sug && !same ? new Map(cur.sim.spells.map((s) => [s.name, s.onCurve])) : null;
+  const keyText = keys.length ? `<p>Your key card${keys.length > 1 ? 's' : ''}: ${keys.map((s) => `${esc(s.name.split(' // ')[0])} <b>${pct(s.onCurve)}</b>${was ? ` (${pct(was.get(s.name) ?? 0)} with yours)` : ''}`).join(', ')}.${sug ? ` ${keys.length > 1 ? 'Together they make' : 'It makes'} up half of the score the search works with.` : ''}</p>` : '';
   return `<p class="lead">${keep}These lands let you cast a spell on time <b>${pct(onCurve(main))}</b> of the time${than(onCurve)}.</p>
-    <p class="muted">“On time”, or on curve, means on the turn equal to its mana value: a three-mana spell on turn 3.</p>`;
+    <p class="muted">“On time”, or on curve, means on the turn equal to its mana value: a three-mana spell on turn 3.</p>${keyText}`;
 }
 
 // `than`: the lands to compare with, to mark what changed.
@@ -197,7 +228,8 @@ function render(r) {
   if (problems.length) html.push(`<section class="panel notice"><h2>Check your list</h2><ul class="notes">${problems.map((p) => `<li>${p}</li>`).join('')}</ul></section>`);
 
   const count = (lands) => lands.reduce((a, l) => a + l.count, 0);
-  html.push(`<section class="panel verdict" id="r-lands" data-nav="Lands"><h2>${sug ? 'Suggested manabase' : 'Your manabase'}</h2>${verdictText(r, cur, sug)}${kpis(cur, sug)}
+  html.push(`<section class="panel verdict" id="r-lands" data-nav="Lands"><h2>${sug ? 'Suggested manabase' : 'Your manabase'}</h2>
+    ${r.partial ? `<p class="working" role="status">These are the numbers for your own list. ${$('optimize').checked ? 'Still looking for better lands and the right number of them…' : 'Still working out the right number of lands…'}</p>` : countLine(r)}${verdictText(r, cur, sug)}${kpis(cur, sug)}
     <div class="grid">
       ${sug ? `<div><h3>Suggested, ${count(sug.lands)} lands</h3>${landTable(sug.lands, r.budget?.currency, cur?.lands)}
         ${landChangesText(sug, cur)}
@@ -211,11 +243,10 @@ function render(r) {
     </div></section>`);
 
   const rec = r.recommendedLands;
-  const keptCount = sug && r.currentLands === r.landCount && rec.count !== r.landCount && !$('landCount').value && $('mode').value === 'analyze';
   html.push(`<section class="panel" id="r-sources" data-nav="Color sources"><h2>Land count and color sources</h2>
     <p>Your spells average <b>${r.stats.avgCmc.toFixed(2)}</b> mana value with <b>${r.stats.cheapDrawOrRamp}</b> cheap draw or ramp spells${r.stats.mdfc ? ` and <b>${r.stats.mdfc}</b> spell/land double-faced cards` : ''}.
     Frank Karsten's formula, a common starting point, suggests <b>${rec.count} lands</b> (${rec.exact.toFixed(1)}${rec.mdfcCredit ? `, minus ${rec.mdfcCredit} for the double-faced cards` : ''}).
-    ${r.currentLands ? `You play <b>${r.currentLands}</b>.` : ''} The simulation used <b>${r.landCount}</b>.${keptCount ? ` Suggestions keep the number of lands you play; to try ${rec.count}, type it as the land count under More options and analyze again.` : ''}</p>
+    ${r.currentLands ? `You play <b>${r.currentLands}</b>.` : ''} The simulation used <b>${r.landCount}</b>.${r.landAdvice ? ` The formula only looks at mana value and cheap draw; <a href="#r-count">the count at the top</a> also weighs how your own deck plays.` : ''}</p>
     <div class="table-wrap"><table><tr><th>Color</th><th class="n">Sources needed (90%)</th>${cur ? '<th class="n">Yours</th>' : ''}${sug ? '<th class="n">Suggested</th>' : ''}<th>Hardest card</th></tr>
     ${r.colors.map((c) => {
       const need = r.sourcesNeeded.need[c];
@@ -254,8 +285,12 @@ function render(r) {
     </table></div>
     <p class="muted">${main.sim.games.toLocaleString()} games. Draw and selection spells cast per game: ${main.sim.drawSpellsPerGame.toFixed(2)}, extra cards drawn: ${main.sim.extraCardsPerGame.toFixed(2)}. Average opening hand kept: ${main.sim.avgKept.toFixed(2)} cards.</p></section>`);
 
-  html.push(`<section class="panel" id="r-count" data-nav="Land count"><h2>More or fewer lands?</h2>
-    <p class="muted">Same deck with a few lands added (cutting the most expensive spells) or removed (replaced by a generic two-drop).</p>
+  const advice = r.landAdvice;
+  if (r.sweep.length) html.push(`<section class="panel" id="r-count" data-nav="Land count"><h2>How many lands?</h2>
+    ${advice ? `<p class="lead">${advice.why === 'keep' ? `<b>${advice.count}</b> is the right number for this deck.` : `<b>${advice.count}</b> would suit this deck better than ${r.landCount}.`}${advice.low < advice.high ? ` From ${advice.low} to ${advice.high} the difference is too small to matter.` : ''}</p>${countReason(r)}
+    ${advice.why === 'keep' ? '' : `<p><button id="tryCount" class="secondary" data-count="${advice.count}">Find the best ${advice.count} lands</button></p>`}
+    <p class="muted">${r.combo?.optimized ? 'Picked for how often and how early the combo comes together.' : `More lands always make more spells castable on curve, so that number alone can't pick a count. This weighs it against flooding and the mana you spend by turn 5, and stays near Karsten's formula (${r.recommendedLands.count}) unless your deck gives a reason not to.`}</p>` : ''}
+    <p class="muted">Below, lands trade places with spells of about average cost.</p>
     <div class="table-wrap"><table><tr><th class="n">Lands</th><th class="n">Castable on curve</th><th class="n">4th land on turn 4</th><th class="n">Flooded</th><th class="n">Mana spent by T7</th>${r.combo?.turns ? `<th class="n">Combo by T${Math.ceil(r.combo.turns / 2)}</th><th class="n">Combo by T${r.combo.turns}</th>` : ''}</tr>
     ${r.sweep.map((s) => `<tr${s.delta === 0 ? ' class="now"' : ''}><td class="n">${s.lands}</td><td class="n">${pct(s.castOnCurve)}</td><td class="n">${pct(s.fourthLandOnTurn4)}</td><td class="n">${pct(s.floodRate)}</td><td class="n">${s.manaSpent.toFixed(1)}</td>${s.combo ? `<td class="n">${pct(s.combo.turns[Math.ceil(r.combo.turns / 2) - 1].win)}</td><td class="n">${pct(s.combo.turns[r.combo.turns - 1].win)}</td>` : ''}</tr>`).join('')}
     </table></div></section>`);
@@ -265,7 +300,7 @@ function render(r) {
     <h3>Can you cut a land?</h3>
     ${cutCards(r.playDraw.cut, { lands: count((sug || cur).lands) })}</section>`);
 
-  html.push(`<section class="panel" id="r-draw" data-nav="Card draw"><h2>Draw spells and tutors</h2>
+  if (!r.partial) html.push(`<section class="panel" id="r-draw" data-nav="Card draw"><h2>Draw spells and tutors</h2>
     ${r.drawSpells.length ? `<div class="table-wrap"><table><tr><th>Card</th><th class="n">Copies</th><th class="n">Mana value</th><th>Read as</th></tr>
     ${r.drawSpells.map((d) => `<tr><td>${esc(d.name)}</td><td class="n">${d.count}</td><td class="n">${d.cmc}</td><td>${esc(d.effect)}</td></tr>`).join('')}</table></div>` : '<p class="muted">None found in this list.</p>'}
     ${r.notes.length ? `<h3>Notes</h3><ul class="notes">${[...new Set(r.notes)].map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
@@ -288,6 +323,7 @@ async function run() {
   }
   const text = $('deck').value;
   const id = ++runId;
+  let shown = false; // whether the deck's own numbers are on the page already
   saveWorkingDeck();
   const parsed = parseDecklist(text);
   if (!parsed.main.length) { setStatus('Paste a decklist first, or load the sample deck.'); askForPaste(); $('deck').scrollIntoView({ block: 'center' }); return; }
@@ -325,6 +361,7 @@ async function run() {
     const threads = `${THREADS} thread${THREADS === 1 ? '' : 's'}`;
     setStatus(`Simulating on ${threads}…`);
     const built = buildModel(parsed, map, format);
+    const found = { unknown: built.unknown, illegal: built.illegal, warnings: built.warnings, analyzed: analyzedKey(format.id, parsed.main) };
     const result = await runAnalysis({
       model: built.model, mode: $('mode').value, candidateCards,
       games: Number($('games').value), play: $('play').value,
@@ -333,15 +370,28 @@ async function run() {
       combo: $('combo').value.trim() ? { text: $('combo').value, turns: Number($('comboTurns').value), optimize: $('comboGoal').value === 'combo' } : null,
       budget: limit === null ? null : { limit, prices, currency, owned: $('owned').checked },
       sim: pool,
+      keyCards: [...state.keys],
+      // Your own numbers take seconds and the search takes longer, so they don't wait for it.
+      onCurrent: (partial) => {
+        if (id !== runId) return;
+        shown = true;
+        render({ ...partial, ...found });
+        $('results').scrollIntoView();
+      },
       onProgress: (p) => { if (id === runId) setStatus(`${p.stage}${p.iter ? ` (step ${p.iter})` : ''} on ${threads}…`); },
     });
     if (id !== runId) return;
-    render({ ...result, unknown: built.unknown, illegal: built.illegal, warnings: built.warnings, analyzed: analyzedKey(format.id, parsed.main) });
+    // Someone who has read on into their own numbers stays where they are.
+    const reading = shown && $('results').getBoundingClientRect().top < -200;
+    const at = window.scrollY;
+    render({ ...result, ...found });
     setStatus('Done.');
-    $('results').scrollIntoView(); // no glide: they went in above the deck, which already moved the page
+    if (reading) window.scrollTo(0, at);
+    else $('results').scrollIntoView(); // no glide: they went in above the deck, which already moved the page
   } catch (err) {
     if (id !== runId) return;
     setStatus('Error: ' + err.message);
+    $('results').querySelector('.working')?.remove();
     console.error(err);
   } finally {
     if (id === runId) {
@@ -392,6 +442,7 @@ async function importLink() {
     const stated = FORMATS[body.format];
     if (stated) setFormat(stated.id);
     state.locks.clear();
+    state.keys.clear();
     startNewDeck(body.name || '');
     detecting = !stated;
     setDeckText(body.text);
@@ -412,6 +463,7 @@ $('deckLink').addEventListener('keydown', (e) => { if (e.key === 'Enter') import
 $('run').addEventListener('click', run);
 $('sample').addEventListener('click', () => {
   state.locks.clear();
+  state.keys.clear();
   startNewDeck('');
   setDeckText(isPool() ? LIMITED_SAMPLE : SAMPLE);
   showView('cards');
@@ -425,6 +477,7 @@ const state = {
   deck: parseDecklist(''),
   cards: new Map(), // cardKey -> Scryfall card
   locks: new Set(), // cardKey of lands the search must not change
+  keys: new Set(), // cardKey of the spells that matter most to the player
   lands: { key: '', options: [] }, // legal duals for the deck's colors
 };
 const store = createDeckStore();
@@ -459,6 +512,7 @@ function saveWorkingDeck() {
   try {
     localStorage.setItem('manabase-deck', $('deck').value);
     localStorage.setItem('manabase-locks', JSON.stringify([...state.locks]));
+    localStorage.setItem('manabase-keys', JSON.stringify([...state.keys]));
     localStorage.setItem('manabase-format', $('format').value);
     localStorage.setItem('manabase-combo', $('combo').value);
     localStorage.setItem('manabase-budget', JSON.stringify({ limit: $('budget').value, currency: $('currency').value, owned: $('owned').checked }));
@@ -513,7 +567,7 @@ function drawEditor() {
   $('namingBox').hidden = !loaded;
   drawStrip(state.deck.main.map((e) => ({ ...e, card: state.cards.get(cardKey(e.name)) })).filter((e) => isBasicName(e.name) || isLandCard(e.card)));
   renderEditor($('editor'), {
-    deck: state.deck, cards: state.cards, locks: state.locks, notFound: notOnScryfall, pool: isPool(),
+    deck: state.deck, cards: state.cards, locks: state.locks, keys: state.keys, notFound: notOnScryfall, pool: isPool(),
   });
 }
 
@@ -607,6 +661,13 @@ bindEditor($('editor'), {
     saveWorkingDeck();
     drawEditor();
   },
+  star(name) {
+    flushTyping();
+    const k = cardKey(name);
+    if (state.keys.has(k)) state.keys.delete(k); else state.keys.add(k);
+    saveWorkingDeck();
+    drawEditor();
+  },
 });
 
 $('viewCards').addEventListener('click', () => showView('cards'));
@@ -617,6 +678,7 @@ $('deck').addEventListener('paste', (e) => {
   const box = e.target;
   if (box.selectionStart > 0 || box.selectionEnd < box.value.length) return;
   state.locks.clear();
+  state.keys.clear();
   startNewDeck('');
   detecting = true;
 });
@@ -628,6 +690,12 @@ $('deck').addEventListener('input', () => {
 $('format').addEventListener('change', () => { detecting = false; setFormat($('format').value); state.lands = { key: '', options: [] }; saveWorkingDeck(); refresh(); });
 
 $('results').addEventListener('click', (e) => {
+  if (e.target.id === 'tryCount') {
+    $('landCount').value = e.target.dataset.count;
+    $('moreOptions').open = true; // the count stays set, so it shouldn't be out of sight
+    run();
+    return;
+  }
   if (e.target.id !== 'applySuggested' || !lastResult?.suggested) return;
   flushTyping();
   if (analyzedKey($('format').value, state.deck.main) !== lastResult.analyzed
@@ -681,6 +749,7 @@ $('savedDecks').addEventListener('change', () => {
   detecting = false;
   if (FORMATS[entry.format]) setFormat(entry.format);
   state.locks = new Set((entry.locks || []).map(cardKey));
+  state.keys = new Set((entry.keys || []).map(cardKey));
   clearResults();
   openedName = entry.name;
   $('deckName').value = entry.name;
@@ -699,6 +768,7 @@ $('saveDeck').addEventListener('click', () => {
     const saved = store.save({
       name: $('deckName').value, text: $('deck').value, format: $('format').value,
       locks: state.deck.main.filter((e) => state.locks.has(cardKey(e.name))).map((e) => e.name),
+      keys: [...state.deck.commander, ...state.deck.main].filter((e) => state.keys.has(cardKey(e.name))).map((e) => e.name),
       combo: $('combo').value.trim(),
     });
     openedName = saved.name;
@@ -758,7 +828,7 @@ function keepOldDeck(next) {
   if (store.list().some((d) => plain(store.get(d.name).text) === plain(text))) return '';
   let name = 'My last deck';
   for (let n = 2; store.get(name); n++) name = `My last deck ${n}`;
-  store.save({ name, text, format: $('format').value, locks: [...state.locks], combo: $('combo').value.trim() });
+  store.save({ name, text, format: $('format').value, locks: [...state.locks], keys: [...state.keys], combo: $('combo').value.trim() });
   return name;
 }
 
@@ -777,6 +847,7 @@ async function openShared() {
     if (kept) listSaved();
     if (shared.format) setFormat(shared.format);
     state.locks.clear();
+    state.keys.clear();
     startNewDeck(shared.name);
     detecting = !shared.format;
     setCombo(shared.combo);
@@ -794,6 +865,7 @@ function restore() {
     const f = localStorage.getItem('manabase-format');
     if (f && FORMATS[f]) setFormat(f);
     state.locks = new Set(JSON.parse(localStorage.getItem('manabase-locks') || '[]'));
+    state.keys = new Set(JSON.parse(localStorage.getItem('manabase-keys') || '[]'));
     $('deck').value = localStorage.getItem('manabase-deck') || '';
     setCombo(localStorage.getItem('manabase-combo') || '');
     const money = JSON.parse(localStorage.getItem('manabase-budget') || '{}');

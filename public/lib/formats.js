@@ -1,24 +1,25 @@
 // Format rules the builder needs. Add a format by adding an entry here.
-// landFormula follows Frank Karsten's regressions (avg = average mana value of
-// nonland cards, cheap = cheap card draw / ramp spells).
+// landFormula follows Frank Karsten's regressions (avg = average mana value of nonland cards,
+// cheap = cheap card draw / ramp spells, size = cards in the deck, for the formats that let you play
+// more: a Yorion deck has 80).
 export const FORMATS = {
   standard: {
     id: 'standard', name: 'Standard', status: 'ready',
     deckSize: 60, maxCopies: 4, handSize: 7, freeMulligan: false, multiplayer: false,
     legalityKey: 'standard',
-    landFormula: (avg, cheap) => 19.59 + 1.9 * avg - 0.28 * cheap,
+    landFormula: (avg, cheap, size = 60) => (size / 60) * (19.59 + 1.9 * avg) - 0.28 * cheap,
   },
   pioneer: {
     id: 'pioneer', name: 'Pioneer', status: 'ready',
     deckSize: 60, maxCopies: 4, handSize: 7, freeMulligan: false, multiplayer: false,
     legalityKey: 'pioneer',
-    landFormula: (avg, cheap) => 19.59 + 1.9 * avg - 0.28 * cheap,
+    landFormula: (avg, cheap, size = 60) => (size / 60) * (19.59 + 1.9 * avg) - 0.28 * cheap,
   },
   modern: {
     id: 'modern', name: 'Modern', status: 'ready',
     deckSize: 60, maxCopies: 4, handSize: 7, freeMulligan: false, multiplayer: false,
     legalityKey: 'modern',
-    landFormula: (avg, cheap) => 19.59 + 1.9 * avg - 0.28 * cheap,
+    landFormula: (avg, cheap, size = 60) => (size / 60) * (19.59 + 1.9 * avg) - 0.28 * cheap,
   },
   // Duel Commander (once called French Commander): 1v1, 20 life, its own banned list and
   // the usual mulligan. The commander starts in the command zone (librarySize leaves it out),
@@ -49,12 +50,16 @@ export const FORMATS = {
     fromPool: true,
     splashSources: 3, // suggestions don't take a splashed color below this many sources
     legalityKey: null,
-    landFormula: (avg, cheap) => (40 / 60) * (19.59 + 1.9 * avg) - 0.28 * cheap,
+    landFormula: (avg, cheap, size = 40) => (size / 60) * (19.59 + 1.9 * avg) - 0.28 * cheap,
   },
 };
 
 // The most copies of a card a deck may play. d.poolCount is how many the Limited pool has.
 export const copyLimit = (d, format) => d.poolCount ?? format.maxCopies;
+
+// How many cards the deck has: `cards` of them, but a list that is still short counts as full.
+// The Commander formats have a fixed size.
+export const playedSize = (format, cards) => (format.commander ? format.deckSize : Math.max(format.deckSize, cards || 0));
 
 export function getFormat(id) {
   const f = FORMATS[id];
