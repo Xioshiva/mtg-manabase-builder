@@ -89,7 +89,7 @@ test('an analysis advises fewer lands for a cheap deck with too many, and shows 
   assert.ok(built.landCount < 24);
 });
 
-test('key cards weigh as much as the whole deck, and the search follows them', async () => {
+test('key cards are half of the score, and the search follows them', async () => {
   const cards = () => [spell('Red', '{R}', 1, 32), spell('Blue', '{U}{U}', 2, 4), basicLandDef('R', 18), basicLandDef('U', 6)];
   const plain = simulate({ cards: cards(), format: standard }, { games: 2000 });
   const starred = cards(); starred[1].key = true;

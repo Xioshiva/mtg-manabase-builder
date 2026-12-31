@@ -6,7 +6,7 @@
 // lands that complete it soonest unless you add --for curve. See public/lib/combo.js for the format.
 // --budget 50 finds the best lands that cost at most that, with Scryfall's prices for the cheapest
 // printing. Add --currency usd for dollars (euros otherwise) and --owned if you have the deck's lands.
-// --key "Card Name" (repeatable) marks a key card: together they weigh as much as the rest of the deck.
+// --key "Card Name" (repeatable) marks a key card: together they are half of the score.
 // --threads sets how many CPU threads run simulations (default: all of them, at most 64).
 // --cards reads Scryfall card JSON from a file instead of the network (lands in it that
 // aren't in the deck are offered to the optimizer).

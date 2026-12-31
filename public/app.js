@@ -64,7 +64,7 @@ function kpis(cur, sug) {
   return `<div class="kpis">${rows.map(([label, get, err, fmt, inv]) => `
     <div class="kpi"><div class="l">${label}</div><div class="v">${fmt(get(main))}${err ? ' ' + pm(err(main), fmt === pct ? (x) => pts(x) : (x) => x.toFixed(1)) : ''}</div>
     ${cur && sug ? `<div class="d">${delta(get(cur), get(sug), fmt === pct ? pct : null, inv)} <span class="muted">yours ${fmt(get(cur))}</span></div>` : ''}</div>`).join('')}</div>
-    <p class="muted">± is the 95% margin of error. Both manabases play the same shuffled games, so the difference between them is more precise than either ± suggests.</p>`;
+    <p class="muted">± is the 95% margin of error.${cur && sug ? ' Both manabases play the same shuffled games, so the difference between them is more precise than either ± suggests.' : ''}</p>`;
 }
 
 const landNames = (rows) => rows.map((x) => `${x.count} ${esc(x.name.split(' // ')[0])}`).join(', ');
@@ -115,7 +115,7 @@ function verdictText(r, cur, sug) {
   const onCurve = (x) => x.sim.castOnCurve;
   const keys = main.sim.spells.filter((s) => s.key);
   const was = cur && sug && !same ? new Map(cur.sim.spells.map((s) => [s.name, s.onCurve])) : null;
-  const keyText = keys.length ? `<p>Your key card${keys.length > 1 ? 's' : ''}: ${keys.map((s) => `${esc(s.name.split(' // ')[0])} <b>${pct(s.onCurve)}</b>${was ? ` (${pct(was.get(s.name) ?? 0)} with yours)` : ''}`).join(', ')}.${sug ? ' The search gave as much weight to these as to the whole deck.' : ''}</p>` : '';
+  const keyText = keys.length ? `<p>Your key card${keys.length > 1 ? 's' : ''}: ${keys.map((s) => `${esc(s.name.split(' // ')[0])} <b>${pct(s.onCurve)}</b>${was ? ` (${pct(was.get(s.name) ?? 0)} with yours)` : ''}`).join(', ')}.${sug ? ` ${keys.length > 1 ? 'Together they make' : 'It makes'} up half of the score the search works with.` : ''}</p>` : '';
   return `<p class="lead">${keep}These lands let you cast a spell on time <b>${pct(onCurve(main))}</b> of the time${than(onCurve)}.</p>
     <p class="muted">“On time”, or on curve, means on the turn equal to its mana value: a three-mana spell on turn 3.</p>${keyText}`;
 }

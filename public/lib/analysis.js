@@ -159,8 +159,8 @@ export function markKeyCards(cards, names) {
 // are, since the score can't value that. See isKeeper.
 // lockedLands: names of lands the user locked; they keep their decklist counts in both
 // modes and the search never swaps them.
-// keyCards: names of the spells that matter most to the player. Together they weigh as much as the
-// rest of the deck when lands are compared.
+// keyCards: names of the spells that matter most to the player. Together they make up
+// half of the score when lands are compared.
 // combo: { text, turns, optimize }: also simulate how fast the deck completes a combo (see
 // combo.js for the text), over that many turns. With optimize (the default) the search looks for
 // the lands that complete it earliest and most often, instead of the best curve.

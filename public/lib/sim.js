@@ -1831,10 +1831,11 @@ function comboSummary(st, games, turns, batches) {
 // spells that are usually cast for free (Force of Will).
 const headlineWeight = (d) => (d.spell.costReduction && !d.spell.domain || d.spell.free ? 0 : d.count);
 
-// The player's key cards (d.key) together weigh as much as the whole deck when manabases are
-// compared: the goal is the middle between how castable they are and how castable the average
-// spell is. Without key cards (keyCurve null) it is just the average.
-export const withKeys = (castOnCurve, keyCurve) => (keyCurve === null ? castOnCurve : (castOnCurve + keyCurve) / 2);
+// The player's key cards (d.key) together make up half of the goal when manabases are
+// compared, and the average spell the rest. A smaller share (a quarter,
+// a third) left the starred card of a test deck less castable than it was. Without key cards (keyCurve null) it is just the average.
+export const KEY_SHARE = 0.5;
+export const withKeys = (castOnCurve, keyCurve) => (keyCurve === null ? castOnCurve : (1 - KEY_SHARE) * castOnCurve + KEY_SHARE * keyCurve);
 
 // Copy-weighted average of per-spell rates from raw counts (arrays aligned with `tracked`).
 function weighted(defs, tracked, inHand, onCurve, enough, given) {
