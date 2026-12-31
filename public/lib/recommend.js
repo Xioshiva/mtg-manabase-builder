@@ -5,7 +5,7 @@ import { basicLandDef, landColors } from './cards.js';
 import { playedSize } from './formats.js';
 
 export function deckStats(cards) {
-  let spells = 0, cmcSum = 0, cheap = 0, mdfc = 0, lands = 0, nonLandMana = 0;
+  let spells = 0, cmcSum = 0, cheap = 0, mdfc = 0, lands = 0, nonLandMana = 0, freeMana = 0;
   for (const d of cards) {
     if (!d.count) continue;
     if (d.land) { lands += d.count; continue; }
@@ -15,15 +15,29 @@ export function deckStats(cards) {
     if (d.spell.cmc <= 2 && (d.spell.effect || d.producesManaNonLand || d.spell.ramp?.count > 0)) cheap += d.count;
     if (d.mdfcLand) mdfc += d.count;
     if (d.producesManaNonLand) nonLandMana += d.count;
+    if (d.producesManaNonLand && d.spell.cmc === 0) freeMana += d.count;
   }
-  return { spells, lands, avgCmc: spells ? cmcSum / spells : 0, cheapDrawOrRamp: cheap, mdfc, nonLandMana };
+  return { spells, lands, avgCmc: spells ? cmcSum / spells : 0, cheapDrawOrRamp: cheap, mdfc, nonLandMana, freeMana };
 }
 
+// In Commander the formula asks for more lands than people play, and the advice settles in between.
+// This is how far the anchor moves from the formula to the real decks. It is over a half because the
+// simulation leans to more lands by itself, and it grows with free mana (up to four sources),
+// because the formula was made for casual decks. The advice then ends up halfway, on average.
+const likeRealDecks = (freeMana) => 0.6 + 0.05 * Math.min(4, freeMana);
+
+// Returns { exact, count, mdfcCredit, usual, anchor }: the formula's number, exact and rounded, what
+// decks like this one usually play (null where that isn't known) and the number, not rounded, that
+// the advice in landcount.js stays close to.
 export function recommendLandCount(format, stats) {
   const exact = format.landFormula(stats.avgCmc, stats.cheapDrawOrRamp, playedSize(format, stats.spells + stats.lands));
   // Spell//land MDFCs act like roughly half a land each.
-  const withMdfc = exact - 0.5 * stats.mdfc;
-  return { exact, count: Math.round(withMdfc), mdfcCredit: 0.5 * stats.mdfc };
+  const mdfcCredit = 0.5 * stats.mdfc;
+  const formula = exact - mdfcCredit;
+  const freeMana = stats.freeMana ?? 0;
+  const usual = format.usualLands ? format.usualLands(stats.avgCmc, freeMana) - mdfcCredit : null;
+  const anchor = usual === null ? formula : formula + likeRealDecks(freeMana) * (usual - formula);
+  return { exact, count: Math.round(formula), mdfcCredit, usual: usual === null ? null : Math.round(usual), anchor };
 }
 
 const logFact = [0];

@@ -39,6 +39,10 @@ export const FORMATS = {
     comboKeepRanges: { 7: [2, 5], 6: [2, 4], 5: [1, 4] }, // a combo hand is judged by what it does
     legalityKey: 'commander',
     landFormula: (avg, cheap) => 31.42 + 3.13 * avg - 0.28 * cheap,
+    // What Commander decks really play, fitted on 75 lists from precons to cEDH (within 2 lands for
+    // most): about 3 fewer than the formula, and 2 fewer again for each Mox, Lotus Petal and other
+    // free mana source. The lists had up to 4 of those.
+    usualLands: (avg, freeMana) => 33 + avg - 2.3 * Math.min(4, freeMana),
   },
   // Limited (draft and sealed): the deck is built from the cards you opened or drafted, which
   // are the main deck and the sideboard together. Any number of basics may be added, but the

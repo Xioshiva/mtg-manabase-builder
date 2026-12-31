@@ -94,7 +94,7 @@ process.stderr.write('\n');
 const pct = (x) => (x * 100).toFixed(1).padStart(5) + '%';
 for (const w of [...built.warnings, ...built.unknown.map((n) => `Not found: ${n}`), ...built.illegal.map((n) => `Not legal in ${format.name}: ${n}`)]) console.log('! ' + w);
 console.log(`\n${format.name} · colors ${r.colors.join('')} · avg mana value ${r.stats.avgCmc.toFixed(2)} · ${r.stats.cheapDrawOrRamp} cheap draw/ramp`);
-console.log(`Recommended lands: ${r.recommendedLands.count} (formula ${r.recommendedLands.exact.toFixed(1)}). You play ${r.currentLands}. Simulated with ${r.landCount}.`);
+console.log(`Karsten's formula: ${r.recommendedLands.count} lands (${r.recommendedLands.exact.toFixed(1)}).${r.recommendedLands.usual === null ? '' : ` Commander decks like this one usually play about ${r.recommendedLands.usual}.`} You play ${r.currentLands}. Simulated with ${r.landCount}.`);
 console.log('Sources needed (90%): ' + r.colors.map((c) => `${c} ${r.sourcesNeeded.need[c]}`).join(', '));
 for (const p of r.combo?.problems ?? []) console.log('! ' + p);
 const show = (title, x) => {

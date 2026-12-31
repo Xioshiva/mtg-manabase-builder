@@ -1,7 +1,8 @@
 // How many lands to play. The deck is played with a few more and a few fewer lands, and the counts
 // are judged on the spells it casts on curve, the mana it spends early and how often it floods,
-// with Frank Karsten's formula as the anchor. No single number of these can pick a count: the more
-// lands, the more spells are castable on curve, and the fewer, the less a deck floods.
+// with Frank Karsten's formula as the anchor (in Commander, a number between it and what real decks
+// play). No single number of these can pick a count: the more lands, the more spells are castable on
+// curve, and the fewer, the less a deck floods.
 import { inlineSimulator } from './pool.js';
 import { landsWanted, withKeys } from './sim.js';
 import { isKeeper } from './cards.js';
@@ -11,7 +12,7 @@ import { pairedGain } from './optimize.js';
 // test/fixtures/real, so that the suggested counts come close to what those decks play.
 const EARLY_MANA = 3; // mana spent by turn 5, as a share of what the deck spends now
 const FLOOD = 0.4;
-const FROM_FORMULA = 0.01; // times the square of the distance to the formula, in lands
+const FROM_ANCHOR = 0.01; // times the square of the distance to the anchor, in lands
 export const ABOUT_AS_GOOD = 0.015; // a count this close to the best one is no reason to change
 
 // The deck's card counts with `delta` more lands. Lands trade places with the spells that keep the
@@ -47,9 +48,10 @@ export function withLands(cards, orig, delta, { stays = () => false, pieces = ne
   return c;
 }
 
-// The counts worth trying: two either side of the deck's own, and as far as the formula's.
-export function countsToTry(lands, formula) {
-  const to = Math.round(formula) - lands;
+// The counts worth trying: two either side of the deck's own, and as far as the anchor (see
+// recommendLandCount).
+export function countsToTry(lands, anchor) {
+  const to = Math.round(anchor) - lands;
   const lo = Math.max(-6, Math.min(-2, to - 1)), hi = Math.min(6, Math.max(2, to + 1));
   return Array.from({ length: hi - lo + 1 }, (_, k) => lo + k);
 }
@@ -98,10 +100,10 @@ function sameSpells(r, cards) {
 
 // The count to play, from the rows of landCountSweep: { count, low, high, why, best }. Every count
 // from low to high is about as good. The deck's own count wins when it is one of them.
-// formula: Karsten's number of lands, not rounded. forCombo: judge by the combo instead.
+// anchor: from recommendLandCount. forCombo: judge by the combo instead.
 // cut: what findCut says about one land less, { play, draw }, so the two never contradict.
 // why: 'keep' (yours is best or as good), 'more' or 'fewer'.
-export function adviseLandCount(rows, { formula, forCombo = false, cut = null }) {
+export function adviseLandCount(rows, { anchor, forCombo = false, cut = null }) {
   const now = rows.find((r) => r.delta === 0);
   if (!now) return null;
   let good;
@@ -112,7 +114,7 @@ export function adviseLandCount(rows, { formula, forCombo = false, cut = null })
     good = rows.filter((r) => (top ? lead(r) >= top - 0.003 : r === now || Math.abs(r.comboGain.gain) <= Math.max(0.003, 2 * r.comboGain.se)));
     good.best = rows.find((r) => lead(r) === top && (top || r === now));
   } else {
-    const value = (r) => r.goal + EARLY_MANA * (now.earlyMana ? r.earlyMana / now.earlyMana : 1) - FLOOD * r.floodRate - FROM_FORMULA * (r.lands - formula) ** 2;
+    const value = (r) => r.goal + EARLY_MANA * (now.earlyMana ? r.earlyMana / now.earlyMana : 1) - FLOOD * r.floodRate - FROM_ANCHOR * (r.lands - anchor) ** 2;
     const best = rows.reduce((a, b) => (value(b) > value(a) ? b : a));
     good = rows.filter((r) => value(best) - value(r) <= ABOUT_AS_GOOD);
     good.best = best;
