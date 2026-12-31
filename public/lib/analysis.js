@@ -4,7 +4,7 @@ import { COLOR_ORDER, COLOR_BITS, colorsToMask } from './mana.js';
 import { colorDemand, deckSlots } from './sim.js';
 import { inlineSimulator } from './pool.js';
 import { deckStats, recommendLandCount, sourcesNeeded, countSources, splitBasics, ensureBasics, sourceFloor } from './recommend.js';
-import { optimizeLands, pickCandidates, pickOnBudget, isOfferable, pairedGain, keepOwnDuals, rememberGames } from './optimize.js';
+import { optimizeLands, pickCandidates, pickOnBudget, isOfferable, pairedGain, keepOwnDuals, isGoodDual, rememberGames } from './optimize.js';
 import { createBudget, fillWithin, cutToFit, priceOf, formatMoney } from './budget.js';
 import { cardKey } from './decklist.js';
 import { commanderOdds } from './commander.js';
@@ -391,11 +391,22 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
     }
     onProgress({ stage: 'Checking the suggested manabase' });
     const check = (opts) => sim.simulateMany(base, found, { ...opts, games: Math.max(games, 4000) });
-    const checked = await check(simOpts);
+    let checked = await check(simOpts);
     let pick = 0;
     if (checked.length > 1) {
       const { gain, se } = pairedGain(checked[0], checked[1]);
       if (gain > Math.max(0.002, 2 * se)) pick = 1;
+    }
+    if (format.maxCopies === 1 && mode !== 'build' && currentLands > 0) {
+      // With your own duals back in, other lands are the best ones around them: climb on from
+      // there with those duals held in place.
+      onProgress({ stage: 'Fitting the other lands around your own duals' });
+      const list = cards.map((d, i) => ({ ...d, count: found[pick][i], locked: d.locked || (found[pick][i] > 0 && ownCounts[i] > 0 && isGoodDual(d.land, colors, format)) }));
+      const counts = countsOf((await search(list)).cards);
+      if (counts.join() !== found[pick].join()) {
+        found[pick] = counts;
+        checked = await check(simOpts);
+      }
     }
     cards = cards.map((d, i) => ({ ...d, count: found[pick][i] }));
     suggested = { lands: landRows(cards, budgetOpts?.prices), sources: countSources(cards), sim: forCombo ? (await check(curveOpts))[pick] : checked[pick], changes: landChanges(cards, userCards.map((d) => d.count)), rebuilt: pick === 1, kept, locked };

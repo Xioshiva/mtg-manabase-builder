@@ -197,7 +197,7 @@ export async function optimizeLands(model, opts = {}) {
     const flex = new Set();
     cards.forEach((d, i) => { if (d.land && !d.locked && (d.land.isBasic || d.count > 0)) flex.add(i); });
     const picks = budget ? pickOnBudget(cards, deckColors, max, budget, cards.reduce((n, d) => n + (d.land ? d.count : 0), 0), maxCopies)
-      : pickCandidates(cards, deckColors, max, (i) => cards[i].count > 0 || isOfferable(cards[i].land, model.format));
+      : pickCandidates(cards, deckColors, max, (i) => !cards[i].locked && (cards[i].count > 0 || isOfferable(cards[i].land, model.format)));
     for (const i of picks) if (!cards[i].locked) flex.add(i);
     return [...flex];
   });
