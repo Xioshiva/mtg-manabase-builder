@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { normalizeCard, basicLandDef } from '../public/lib/cards.js';
 import { simulate } from '../public/lib/sim.js';
 import { buildModel, commandersOf } from '../public/lib/analysis.js';
-import { landCountSweep } from '../public/lib/optimize.js';
+import { landCountSweep } from '../public/lib/landcount.js';
 import { parseDecklist, cardKey } from '../public/lib/decklist.js';
 import { getFormat } from '../public/lib/formats.js';
 import { parseMtgtop8Url, fetchMtgtop8Deck } from '../public/lib/mtgtop8.js';

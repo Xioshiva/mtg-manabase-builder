@@ -1,0 +1,33 @@
+# Runs the tests on every pull request, and on main after a merge. Split in four, because the
+# whole suite takes minutes on one machine.
+name: Tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  part:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test --test-shard=${{ matrix.part }}/4 test/*.test.js
+  # One name to look at (or to require before a merge), whatever the number of parts.
+  tests:
+    needs: part
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.part.result }}" = success

@@ -3,7 +3,7 @@
 // best in simulation. All candidates are simulated on the same shuffles (same seed)
 // so differences come from the lands, not from luck. `sim` (see pool.js) runs the
 // simulations, on several threads when it can.
-import { score, landsWanted } from './sim.js';
+import { score } from './sim.js';
 import { inlineSimulator } from './pool.js';
 import { COLOR_ORDER, COLOR_BITS, popcount } from './mana.js';
 import { landColors, isKeeper } from './cards.js';
@@ -124,6 +124,25 @@ export function pickOnBudget(cards, deckColors, max, budget, landCount, maxCopie
   return [...own, ...[...new Set([...cheap, ...fresh])].slice(0, max)];
 }
 
+// The same simulator, but it remembers what it has played. Two searches of one deck often end in
+// the same place, and then the second one gets its last steps for free. Only for one `model` card
+// list and one set of slots: the memory goes by card counts.
+export function rememberGames(sim) {
+  const known = new Map();
+  return {
+    ...sim,
+    async simulateMany(model, variants, opts) {
+      const { games, seed, play, turns, combo } = opts;
+      const settings = `${games}|${seed}|${play}|${turns}|${!!combo}|`;
+      const keys = variants.map((counts) => settings + counts.join());
+      const fresh = [...new Set(keys)].filter((k) => !known.has(k));
+      const played = fresh.length ? await sim.simulateMany(model, fresh.map((k) => variants[keys.indexOf(k)]), opts) : [];
+      fresh.forEach((k, i) => known.set(k, played[i]));
+      return keys.map((k) => known.get(k));
+    },
+  };
+}
+
 export async function optimizeLands(model, opts = {}) {
   const {
     games = 4000, quickGames = 400, seed = 777, maxIter = 40, maxCopies = 4, confirm = 5, pairFrom = 12,
@@ -155,13 +174,28 @@ export async function optimizeLands(model, opts = {}) {
   // Steps are screened on one set of shuffles and confirmed on another, so a step
   // that only looked good by luck in the screen doesn't get accepted.
   const run = (variants, n, sd) => sim.simulateMany(base, variants, { ...simOpts, games: n, seed: sd });
-  const screen = async (steps) => {
-    const s = (await run(steps.map(apply), quickGames, seed)).map(score);
+  const rank = async (steps, n) => {
+    const s = (await run(steps.map(apply), n, seed)).map(score);
     return steps.map((step, k) => ({ step, s: s[k] })).sort((a, b) => b.s - a.s).map((x) => x.step);
   };
+  // A long list gets half the games first, and only its better part the rest.
+  const screen = async (steps) => {
+    const keep = Math.max(24, Math.ceil(steps.length / 3));
+    if (steps.length < keep * 1.5) return rank(steps, quickGames);
+    const rough = await rank(steps, Math.ceil(quickGames / 2));
+    return [...await rank(rough.slice(0, keep), quickGames), ...rough.slice(keep)];
+  };
   const bestOf = async (steps) => {
+    // Most steps are no better, and a quarter of the games is enough to see that for the clear
+    // cases and to pick the few that deserve all of them.
+    if (steps.length && games >= 2000) {
+      const n = Math.ceil(games / 4);
+      const [now, ...tries] = await run([counts, ...steps.map(apply)], n, seed + 1);
+      steps = steps.map((step, k) => ({ step, ...pairedGain(now, tries[k]) })).filter((x) => x.gain + 2 * x.se > minGain)
+        .sort((a, b) => b.gain - a.gain).slice(0, confirm).map((x) => x.step);
+    }
     let best = null;
-    (await run(steps.map(apply), games, seed + 1)).forEach((r, k) => {
+    (steps.length ? await run(steps.map(apply), games, seed + 1) : []).forEach((r, k) => {
       const { gain, se } = pairedGain(current, r);
       if (gain > Math.max(minGain, 2 * se) && (!best || gain > best.gain)) best = { gain, r, step: steps[k] };
     });
@@ -214,6 +248,22 @@ export async function optimizeLands(model, opts = {}) {
     }
     counts = apply(best.step);
     current = best.r;
+    // A swap worth making once is often worth making again: try up to three more of it right away.
+    const more = [];
+    for (let k = 1; k <= 3; k++) {
+      const step = Array(k).fill(best.step).flat();
+      if (!allowed(step) || !fits(step)) break;
+      more.push(step);
+    }
+    const again = more.length ? await run(more.map(apply), games, seed + 1) : [];
+    let next = counts;
+    for (let k = 0; k < again.length; k++) {
+      const { gain, se } = pairedGain(current, again[k]);
+      if (gain <= Math.max(minGain, 2 * se)) break;
+      next = apply(more[k]);
+      current = again[k];
+    }
+    counts = next;
   }
   cards.forEach((d, i) => { d.count = counts[i]; });
   return { cards, startScore: start, finalScore: score(current) };
@@ -225,62 +275,4 @@ export function fillerSpell() {
     name: '(filler spell)', filler: true, count: 0, land: null, mdfcLand: null, notes: [],
     spell: { cost: { generic: 2, pips: [], twobrid: [], x: 0 }, cmc: 2, isCreature: true, effect: null },
   };
-}
-
-// Re-run the deck with a few more or fewer lands. Extra lands replace the most
-// expensive spell; fewer lands are replaced by a colorless two-mana filler spell.
-export async function landCountSweep(model, deltas, opts = {}) {
-  const tried = [];
-  const wantLands = landsWanted(model.cards);
-  const filler = fillerSpell();
-  const base = [...cloneCards(model.cards), filler];
-  // For a combo deck, cut a card that does nothing for the combo if there is one.
-  const pieces = new Set((opts.comboOpts?.combo.lines ?? []).flatMap((l) => l.needs.map((n) => n.ci)));
-  const cutOrder = (d, i) => (pieces.has(i) ? -1000 : 0) - (pieces.size && (d.spell.effect || d.spell.find || d.spell.mana || d.spell.etbMana) ? 100 : 0) + d.spell.cmc;
-  for (const delta of deltas) {
-    const cards = cloneCards(base);
-    const fillerIdx = cards.length - 1;
-    const basics = () => cards.map((d, i) => i).filter((i) => cards[i].land && cards[i].land.isBasic && cards[i].basicColor);
-    let ok = true;
-    for (let k = 0; k < Math.abs(delta); k++) {
-      if (delta > 0) {
-        const b = basics();
-        if (!b.length) { ok = false; break; }
-        b.sort((x, y) => cards[x].count - cards[y].count);
-        cards[b[b.length - 1]].count++;
-        let worst = -1;
-        cards.forEach((d, i) => {
-          if (d.spell && !d.filler && !d.commander && d.count > 0 && (worst < 0 || cutOrder(d, i) > cutOrder(cards[worst], worst))) worst = i;
-        });
-        if (worst < 0) { ok = false; break; }
-        cards[worst].count--;
-      } else {
-        const b = basics().filter((i) => cards[i].count > 0);
-        if (!b.length) { ok = false; break; }
-        b.sort((x, y) => cards[y].count - cards[x].count);
-        cards[b[0]].count--;
-        cards[fillerIdx].count++;
-      }
-    }
-    if (!ok) continue;
-    tried.push({ delta, lands: cards.reduce((a, d) => a + (d.land ? d.count : 0), 0), counts: cards.map((d) => d.count) });
-  }
-  const sim = opts.sim ?? inlineSimulator;
-  const results = await sim.simulateMany({ ...model, cards: base }, tried.map((t) => t.counts), {
-    turns: 7, play: 'both', ...opts.simOpts, games: opts.games ?? 3000, seed: opts.seed ?? 99, wantLands,
-  });
-  const forCombo = opts.comboOpts ? await sim.simulateMany({ ...model, cards: base }, tried.map((t) => t.counts), {
-    ...opts.comboOpts, games: opts.games ?? 3000, seed: opts.seed ?? 99,
-  }) : null;
-  return tried.map(({ delta, lands }, k) => {
-    const r = results[k];
-    return {
-      delta, lands,
-      castOnCurve: r.castOnCurve,
-      fourthLandOnTurn4: r.turns[3] ? r.turns[3].hitLandDrop : 0,
-      floodRate: r.floodRate,
-      manaSpent: r.manaSpent,
-      ...(forCombo ? { combo: forCombo[k].combo } : {}),
-    };
-  });
 }

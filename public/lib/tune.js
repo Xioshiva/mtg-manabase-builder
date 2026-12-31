@@ -1,7 +1,7 @@
 // Tuning a manabase by hand (the Tune page): one fixed list of cards, any number of versions of
 // it (count per card), and the same shuffled games for all of them, so a change of one land shows
 // up as the difference it makes and not as luck.
-import { buildModel, deckColors } from './analysis.js';
+import { buildModel, deckColors, markKeyCards } from './analysis.js';
 import { ensureBasics, countSources, sourcesNeeded, recommendLandCount, deckStats, sourceFloor, keepsFloor } from './recommend.js';
 import { fillerSpell, isOfferable, isGoodDual, WORTH_A_CARD, pairedGain, pickCandidates, pickOnBudget } from './optimize.js';
 import { createBudget, priceOf } from './budget.js';
@@ -17,7 +17,8 @@ const sum = (xs) => xs.reduce((a, b) => a + b, 0);
 // parsed: from parseDecklist. extras: Scryfall cards that aren't in the deck but may be added.
 // The deck's own cards come first and keep their order, so adding extras never changes the
 // games an existing version plays.
-export function createTuner({ parsed, cardData, format, extras = [] }) {
+// keyCards: names of the player's key cards (see withKeys in sim.js).
+export function createTuner({ parsed, cardData, format, extras = [], keyCards = [] }) {
   const built = buildModel(parsed, cardData, format);
   const cards = ensureBasics(built.model.cards, deckColors(built.model.cards));
   const filler = cards.push(fillerSpell()) - 1;
@@ -31,6 +32,7 @@ export function createTuner({ parsed, cardData, format, extras = [] }) {
     const names = new Set(fresh.map((c) => c.name));
     cards.push(...wide.filter((d) => !d.count && names.has(d.name)));
   }
+  markKeyCards(cards, keyCards);
   const start = cards.map((d) => d.count);
   return {
     cards, filler, start, format,

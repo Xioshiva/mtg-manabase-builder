@@ -2,11 +2,11 @@
 
 Paste a Magic: The Gathering decklist, or a Moxfield or MTGTop8 deck link, and the builder does ten things:
 
-1. **Recommends a land count** with Frank Karsten's formula, which uses average mana value, cheap card draw and spell/land double-faced cards.
+1. **Says how many lands to play**. It starts from Frank Karsten's formula, which uses average mana value, cheap card draw and spell/land double-faced cards, and checks it by playing your own deck with more and fewer lands (see [How many lands](#how-many-lands)).
 2. **Estimates the colored sources you need** in each color so every spell is castable on curve 90% of the time.
 3. **Simulates thousands of goldfish games** to test the manabase. The simulation handles London mulligans, land drops and lands that enter tapped. It casts card draw and selection spells (Opt, Consider, Stock Up, creatures that draw when they enter, loot effects) to dig for lands, and uses mana creatures and mana rocks once they are on the battlefield.
 4. **Searches for a better manabase**. It swaps basics and dual lands legal in your format, one or two at a time, and keeps each swap that does better in simulation. It climbs from your own lands and from a from-scratch build, and keeps the better result. Surveil lands, lands that make two or more mana (Ancient Tomb, City of Traitors) and lands that do more than make mana (creature lands, lands that draw or make tokens, graveyard hate) stay as they are, because the numbers can't show what they're worth. In the Commander formats, an untapped dual you already play is only swapped out when that gains at least one point. Untick "Keep my special lands" (or pass `--swap-utility`) to let the search replace them too. Lands you lock in the deck editor are never swapped.
-5. **Compares land counts** from two fewer to two more lands, looking at land drops, flood and mana spent.
+5. **Compares land counts** next to each other, looking at land drops, flood and mana spent.
 6. **Gives your combo's odds by turn**. Name the pieces, and it plays your cantrips, tutors and rituals to assemble them, says how often the combo is done by each turn, and can pick the lands that get there soonest.
 7. **Builds on a budget**. Set the most your lands may cost, in euros or dollars, and it finds the best manabase that fits.
 8. **Lets you tune by hand**. On the Tune page you add and remove lands and see the odds, the combo and the price change at once.
@@ -67,9 +67,10 @@ Once a deck is loaded, the Cards tab shows every card with its picture, grouped 
 - **+ and −** change the number of copies. The text list stays in step, so you can switch between Cards and Text at any time.
 - **Add a card by name**, lands included, with the box above the cards. Names autocomplete from Scryfall.
 - **The padlock on a land** locks it. The search never swaps a locked land, in either mode. Click it again to unlock. When you set a land count, the unlocked lands grow or shrink to meet it; if every land is locked, the results say the count couldn't change.
+- **The star on a spell** or commander makes it a key card. Your key cards together weigh as much as the whole deck when the search compares lands, on both pages, so it gives up a little elsewhere to cast them on time. The headline number stays the plain average over your spells. Key cards don't count when the search is for a combo.
 - **Use these lands in my list**, under the suggested manabase, swaps your lands for the suggested ones. It asks first if you changed the deck after the analysis.
 - **Sideboard, Companion and Maybeboard** sections from your list are shown under the main deck and kept when the list is rewritten. Only the main deck (and commander) is simulated.
-- **Save** keeps the deck, its format and its locked lands in this browser under the name you give it. Open it again from the Saved decks menu. **Download .txt** saves the list as a file.
+- **Save** keeps the deck, its format, its locked lands and its key cards in this browser under the name you give it. Open it again from the Saved decks menu. **Download .txt** saves the list as a file.
 - **Share deck** makes a link that opens the deck, with its name, format and combo, for anyone. The whole deck is inside the link, so nothing is stored online and the link never expires; later changes to the deck need a new link. Opening one first puts the deck you had in the editor among your saved decks, if it wasn't saved. Links made in the local version open the online one.
 
 ### Tuning by hand
@@ -98,6 +99,8 @@ node cli.js "https://www.mtgtop8.com/event?e=<event>&d=<deck>&f=ST"   # import f
 node cli.js test/fixtures/izzet.txt --cards test/fixtures/cards.json   # offline sample
 ```
 
+A key card on the command line (repeat `--key` for more): `node cli.js mydeck.txt --key "Ral, Crackling Wit"`
+
 On a budget:
 
 ```
@@ -113,7 +116,20 @@ node cli.js mydeck.txt --combo "Thassa's Oracle + Demonic Consultation / Tainted
 node cli.js mydeck.txt --combo "..." --for curve   # report the odds, but pick lands for the curve
 ```
 
-Tests: `npm test`
+Tests: `npm test`. GitHub runs them too, on every pull request and after every merge (`.github/workflows/test.yml`).
+
+## How many lands
+
+The results open with one number of lands. To get it, the builder plays your deck with a few more and a few fewer lands, up to six either way, trading lands for spells of about average cost. It then weighs, for each count:
+
+- how often your spells are castable on curve, which always rises with more lands, so it can't settle the question alone;
+- the mana you spend by turn 5;
+- how often you flood;
+- the distance to Karsten's formula (scaled up for decks of more than 60 cards, such as Yorion's 80), which keeps the answer sensible where the simulation has little to say.
+
+Your own count wins when it is about as good as the best one, and the results name the range that plays about as well. The answer also agrees with "Can you cut a land?": it never drops below your count when you can't spare a land on the play or on the draw, and never adds lands to a deck that wouldn't miss one. With a combo as the goal, the count is the one that completes the combo soonest. Build lands from scratch uses the number it picks.
+
+The weights were set on the real decks in `test/fixtures/real`. Decks built around lands or fast mana (Lumra, Amulet Titan, cEDH) still play further from the advice than others.
 
 ## Combo odds
 
@@ -307,7 +323,8 @@ public/lib/mana.js       mana costs and payment
 public/lib/sim.js        the game simulator
 public/lib/pool.js       spreads simulations across threads
 public/lib/recommend.js  land count formula, sources needed, basic split
-public/lib/optimize.js   manabase search, land count sweep
+public/lib/optimize.js   manabase search
+public/lib/landcount.js  how many lands to play
 public/lib/budget.js     what a manabase costs and whether it fits a budget
 public/lib/analysis.js   puts it all together
 public/lib/formats.js    format rules (add new formats here)

@@ -153,6 +153,8 @@ button.inline { padding: 0; min-height: 0; }
 .tile .lock { position: absolute; right: 6px; top: 13%; display: grid; place-items: center; width: 34px; min-height: 34px; padding: 0; border: 0; border-radius: 50%; background: rgba(8, 24, 22, .78); color: #fff; }
 .tile.locked .lock { background: #ffd978; color: #2b1f00; }
 .tile.locked .art { box-shadow: 0 0 0 3px var(--panel), 0 0 0 6px var(--warn); }
+.tile.keycard .star { background: #ffd978; color: #2b1f00; }
+.tile.keycard .art { box-shadow: 0 0 0 3px var(--panel), 0 0 0 6px var(--accent); }
 .tile .qty { display: flex; align-items: center; justify-content: center; gap: 4px; margin-top: 7px; }
 .tile .qty button, .cardrow button { padding: 0; width: 36px; min-height: 36px; flex: none; font-size: 20px; line-height: 1; }
 .tile .play { display: block; margin: 6px auto 0; }
@@ -220,6 +222,8 @@ summary h2, summary h3 { display: inline; margin: 0; }
 .jump a:last-child { margin-left: auto; font-weight: 400; text-decoration: underline; text-underline-offset: 3px; }
 .lead { font-size: 20px; line-height: 1.35; margin-bottom: 6px; }
 .after { margin: 10px 0; }
+.working { padding: 10px 14px; background: var(--notice); border-radius: 4px; }
+.howmany { margin: 0 0 4px; font: 600 26px/1.200 var(--display); font-variant-numeric: lining-nums; }
 .kpis { display: grid; grid-template-columns: minmax(210px, 1.300fr) repeat(3, minmax(0, 1fr)); gap: 20px 24px; margin-bottom: 18px; }
 .kpi { display: flex; flex-direction: column; }
 .kpi .l { font-size: 15px; line-height: 1.25; color: var(--muted); }

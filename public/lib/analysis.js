@@ -1,16 +1,17 @@
 // Ties everything together: card data + parsed list -> recommendation + simulations.
 import { normalizeCard, basicLandDef, isBasicName, BASIC_BY_COLOR, describeEffect, describeTutor, landSummary, landColors, isKeeper } from './cards.js';
 import { COLOR_ORDER, COLOR_BITS, colorsToMask } from './mana.js';
-import { colorDemand } from './sim.js';
+import { colorDemand, deckSlots } from './sim.js';
 import { inlineSimulator } from './pool.js';
 import { deckStats, recommendLandCount, sourcesNeeded, countSources, splitBasics, ensureBasics, sourceFloor } from './recommend.js';
-import { optimizeLands, landCountSweep, pickCandidates, pickOnBudget, isOfferable, pairedGain, keepOwnDuals } from './optimize.js';
+import { optimizeLands, pickCandidates, pickOnBudget, isOfferable, pairedGain, keepOwnDuals, rememberGames } from './optimize.js';
 import { createBudget, fillWithin, cutToFit, priceOf, formatMoney } from './budget.js';
 import { cardKey } from './decklist.js';
 import { commanderOdds } from './commander.js';
 import { parseCombos, resolveCombos } from './combo.js';
 import { copyLimit } from './formats.js';
 import { playDrawReport } from './playdraw.js';
+import { landCountSweep, countsToTry, adviseLandCount } from './landcount.js';
 
 // The deck's commanders: its Commander section or, in a commander format, a sideboard of one
 // or two cards (MTGO exports, MTGTop8's included, list the commander as the sideboard).
@@ -144,6 +145,12 @@ export function lockedLandIndexes(cards, names) {
   return out;
 }
 
+// Marks the spells among `names` (decklist names) as key cards: see withKeys in sim.js.
+export function markKeyCards(cards, names) {
+  const keys = new Set([...names].map(cardKey));
+  for (const d of cards) if (d.spell && !d.land && (keys.has(cardKey(d.name)) || keys.has(cardKey(frontOf(d))))) d.key = true;
+}
+
 // mode: 'analyze' keeps the deck's lands as the starting point;
 // 'build' throws the lands away and starts from basics at the recommended count.
 // candidateCards: extra Scryfall land cards the optimizer may use.
@@ -152,14 +159,18 @@ export function lockedLandIndexes(cards, names) {
 // are, since the score can't value that. See isKeeper.
 // lockedLands: names of lands the user locked; they keep their decklist counts in both
 // modes and the search never swaps them.
+// keyCards: names of the spells that matter most to the player. Together they weigh as much as the
+// rest of the deck when lands are compared.
 // combo: { text, turns, optimize }: also simulate how fast the deck completes a combo (see
 // combo.js for the text), over that many turns. With optimize (the default) the search looks for
 // the lands that complete it earliest and most often, instead of the best curve.
 // budget: { limit, prices, currency, owned }: the most the lands may cost, with prices from
 // scryfall.js ({ cardKey(name): price }). Every suggested manabase fits in it. With owned, the
 // copies already in the deck are free and only new ones count.
+// onCurrent: called with the deck's own numbers as soon as they are known, long before the search
+// is done. It gets the same object as the result, with `partial` set and nothing suggested yet.
 // sim: where the simulations run (see pool.js); by default on this thread.
-export async function runAnalysis({ model, mode = 'analyze', candidateCards = [], games = 4000, play = 'both', optimize = true, keepUtility = true, lockedLands = [], landCount: landOverride, combo = null, budget: budgetOpts = null, onProgress = () => {}, sim = inlineSimulator }) {
+export async function runAnalysis({ model, mode = 'analyze', candidateCards = [], games = 4000, play = 'both', optimize = true, keepUtility = true, lockedLands = [], keyCards = [], landCount: landOverride, combo = null, budget: budgetOpts = null, onProgress = () => {}, onCurrent = () => {}, sim = inlineSimulator }) {
   const curveOpts = { play };
   const comboRead = combo?.text?.trim() ? resolveCombos(parseCombos(combo.text), model.cards) : null;
   const comboOpts = comboRead?.lines.length ? { play, turns: combo.turns ?? 8, combo: { lines: comboRead.lines } } : null;
@@ -168,6 +179,7 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
   const simulateOne = async (cs) => (await sim.simulateMany({ cards: cs, format: model.format }, [null], { ...curveOpts, games: optimize ? Math.max(games, 4000) : games }))[0];
   const format = model.format;
   let cards = model.cards.map((d) => ({ ...d }));
+  markKeyCards(cards, keyCards);
   const colors = deckColors(cards);
   const stats = deckStats(cards);
   const rec = recommendLandCount(format, stats);
@@ -205,6 +217,13 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
       current.combo = (await sim.simulateMany({ cards: userCards, format }, [null], { ...comboOpts, games: Math.max(games, 4000) }))[0].combo;
     }
   }
+
+  const about = () => ({
+    format: format.name, colors, stats, recommendedLands: rec, landCount, currentLands, sourcesNeeded: need, drawSpells, notes, current,
+    keyCards: cards.filter((d) => d.key && d.count).map((d) => d.name),
+    combo: comboRead ? { pieces: comboRead.pieces, problems: comboRead.problems, turns: comboOpts?.turns, optimized: forCombo && optimize } : null,
+  });
+  if (current) onCurrent({ ...about(), partial: true, landCount: currentLands, suggested: null, sweep: [], landAdvice: null, playDraw: null, budget: null });
 
   // Locked lands keep their counts; only the deck's own lands can be locked.
   const locks = lockedLandIndexes(cards.slice(0, model.cards.length), lockedLands);
@@ -274,6 +293,18 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
   // Starting point for the search.
   const kept = []; // utility lands the user didn't lock themselves
   if (budgetOpts && (mode === 'build' || currentLands === 0)) setBudget();
+  const formula = rec.exact - rec.mdfcCredit;
+  if ((mode === 'build' || currentLands === 0) && !landOverride) {
+    // The formula's count is a first guess: see whether this deck wants another one.
+    const guess = cards.map((d) => ({ ...d }));
+    fromScratch(guess);
+    if (guess.reduce((a, d) => a + (d.land ? d.count : 0), 0) === landCount) {
+      onProgress({ stage: 'Picking a land count' });
+      const rows = await landCountSweep({ cards: guess, format }, countsToTry(landCount, formula), { games: Math.min(games, 3000), sim, simOpts: curveOpts, comboOpts });
+      landCount = adviseLandCount(rows, { formula, forCombo })?.count ?? landCount;
+      need = sourcesNeeded(format, landCount, cards);
+    }
+  }
   if (mode === 'build' || currentLands === 0) {
     fromScratch(cards);
   } else if (landOverride && landOverride !== currentLands) {
@@ -336,9 +367,10 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
   let suggested = null;
   if (optimize) {
     onProgress({ stage: 'Searching for a better manabase' });
-    const base = { cards: userCards, format };
-    const search = (list) => optimizeLands({ cards: list, format }, {
-      deckColors: colors, maxCopies: format.maxCopies, sim, simOpts, budget, floor: sourceFloor(format, need.need),
+    const base = { cards: userCards, format, slots: deckSlots(userCards) };
+    const memory = rememberGames(sim);
+    const search = (list) => optimizeLands({ cards: list, format, slots: base.slots }, {
+      deckColors: colors, maxCopies: format.maxCopies, sim: memory, simOpts, budget, floor: sourceFloor(format, need.need),
       onProgress: (p) => onProgress({ stage: 'Searching for a better manabase', ...p }),
     });
     // The search climbs from where it starts and can stop short of the best lands, so with
@@ -399,7 +431,7 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
   // What the deck's own lands are worth, owned or not. Lands without a price add nothing.
   const costOf = (counts) => cards.reduce((sum, d, i) => sum + (d.land ? Math.round((priceOf(d, budgetOpts.prices) ?? 0) * 100) * counts[i] : 0), 0) / 100;
   onProgress({ stage: 'Comparing land counts' });
-  const sweep = await landCountSweep({ cards, format }, [-2, -1, 0, 1, 2], { games: Math.min(games, 3000), sim, simOpts: curveOpts, comboOpts });
+  const sweep = await landCountSweep({ cards, format }, countsToTry(landCount, formula), { games: Math.min(games, 3000), sim, simOpts: curveOpts, comboOpts, stays: (i) => !!cards[i].locked });
 
   // On the play against on the draw, whatever `play` says, and whether a land can go in each.
   // The commander formats leave this out.
@@ -408,21 +440,17 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
     onProgress: (stage) => onProgress({ stage }),
   }, sim);
 
+  // Built from scratch, the lands already have the count that was picked for them.
+  const advice = adviseLandCount(sweep, { formula, forCombo, cut: playDraw?.cut });
+  const landAdvice = advice && (mode === 'build' || currentLands === 0) && !landOverride
+    ? { ...advice, count: landCount, low: Math.min(advice.low, landCount), high: Math.max(advice.high, landCount), why: 'keep' } : advice;
+
   return {
-    format: format.name,
-    colors,
-    stats,
-    recommendedLands: rec,
-    landCount,
-    currentLands,
-    sourcesNeeded: need,
-    drawSpells,
-    notes,
-    current,
+    ...about(),
     suggested,
     sweep,
+    landAdvice,
     playDraw,
     budget: budgetOpts ? { limit: budgetOpts.limit, currency: budgetOpts.currency ?? 'eur', owned: !!owned, currentCost: current ? costOf(ownCounts) : 0, currentUnpriced: cards.filter((d, i) => d.land && ownCounts[i] && priceOf(d, budgetOpts.prices) === null).map((d) => d.name) } : null,
-    combo: comboRead ? { pieces: comboRead.pieces, problems: comboRead.problems, turns: comboOpts?.turns, optimized: forCombo && optimize } : null,
   };
 }

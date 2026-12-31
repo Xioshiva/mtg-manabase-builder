@@ -44,6 +44,8 @@ let runId = 0;
 let swapList = [];
 const results = new Map(); // settings + counts -> { curve, combo, commanders }
 
+// The spells starred on the Build page, as cardKeys.
+const keyCards = () => readJson('manabase-keys') ?? [];
 const money = (x) => formatMoney(x, $('currency').value);
 const prices = () => ({ ...ownPrices, ...(lands?.prices ?? {}) });
 const owned = () => ($('owned').checked ? tuner.start : null);
@@ -101,7 +103,7 @@ async function load() {
   }
   if (id !== loadId) return;
   // Every double-faced card is in there under both of its names.
-  tuner = createTuner({ parsed: deck, cardData: cards, format, extras: [...new Set(extras.map((n) => cards.get(n)).filter(Boolean))] });
+  tuner = createTuner({ parsed: deck, cardData: cards, format, extras: [...new Set(extras.map((n) => cards.get(n)).filter(Boolean))], keyCards: keyCards() });
   results.clear();
   undo = [];
   swapList = [];
@@ -192,7 +194,7 @@ function addCards(list) {
   }
   const inDeck = new Set(tuner.cards.map((d) => d.name));
   const extras = [...new Set([...cards.values(), ...list])].filter((c) => list.includes(c) || inDeck.has(c.name));
-  tuner = createTuner({ parsed: deck, cardData: cards, format: tuner.format, extras });
+  tuner = createTuner({ parsed: deck, cardData: cards, format: tuner.format, extras, keyCards: keyCards() });
   counts = fromNames(tuner, now);
   undo = past.map((n) => fromNames(tuner, n));
   results.clear();
@@ -375,7 +377,7 @@ function drawOdds(a, b, isSame) {
   ];
   const call = (x, y, what) => { const [cls, text] = VERDICT[verdict(y, x)]; return `<b class="${cls}">${text}</b> ${what}`; };
   const calls = isSame ? `This is the version you compare with (${name}). Change a land to see the difference.`
-    : `Against ${name}: ${[call(a.curve, b.curve, 'for casting your spells'), a.combo && b.combo && call(a.combo, b.combo, 'for the combo')].filter(Boolean).join(', ')}.`;
+    : `Against ${name}: ${[call(a.curve, b.curve, tuner.cards.some((d) => d.key) ? 'for casting your spells, with your key cards counting for half' : 'for casting your spells'), a.combo && b.combo && call(a.combo, b.combo, 'for the combo')].filter(Boolean).join(', ')}.`;
   $('odds').innerHTML = `<p>${calls}</p><div class="kpis">${tiles.map(([label, get, isPct, low]) => `<div class="kpi">
       <div class="l">${label}</div><div class="v">${isPct ? pct(get(a.curve)) : get(a.curve).toFixed(1)}</div>
       ${isSame ? '' : `<div class="d">${change(get(a.curve), get(b.curve), isPct, low)}</div>`}</div>`).join('')}</div>
@@ -580,6 +582,7 @@ $('savedDecks').addEventListener('change', () => {
   if (!entry) return;
   if (FORMATS[entry.format]) write('manabase-format', entry.format);
   write('manabase-locks', JSON.stringify((entry.locks || []).map(cardKey)));
+  write('manabase-keys', JSON.stringify((entry.keys || []).map(cardKey)));
   write('manabase-combo', entry.combo);
   write('manabase-deck', entry.text);
   load();
@@ -606,7 +609,7 @@ onPictures(() => { drawBench(); drawCombo(); showPreview(); });
 // The Build page changed the deck in another tab, or the Back button brought this page back.
 let reloading = null;
 window.addEventListener('storage', (e) => {
-  if (!['manabase-deck', 'manabase-format', 'manabase-combo', 'manabase-budget'].includes(e.key)) return;
+  if (!['manabase-deck', 'manabase-format', 'manabase-combo', 'manabase-budget', 'manabase-keys'].includes(e.key)) return;
   clearTimeout(reloading);
   reloading = setTimeout(load, 50);
 });

@@ -6,6 +6,7 @@
 // lands that complete it soonest unless you add --for curve. See public/lib/combo.js for the format.
 // --budget 50 finds the best lands that cost at most that, with Scryfall's prices for the cheapest
 // printing. Add --currency usd for dollars (euros otherwise) and --owned if you have the deck's lands.
+// --key "Card Name" (repeatable) marks a key card: together they weigh as much as the rest of the deck.
 // --threads sets how many CPU threads run simulations (default: all of them, at most 64).
 // --cards reads Scryfall card JSON from a file instead of the network (lands in it that
 // aren't in the deck are offered to the optimizer).
@@ -81,6 +82,7 @@ try {
     model: built.model, mode: opt('--mode', 'analyze'), candidateCards, optimize, keepUtility: !args.includes('--swap-utility'),
     games: Number(opt('--games', 10000)), play: opt('--play', 'both'), landCount: Number(opt('--lands', 0)) || undefined, sim,
     combo: comboText ? { text: comboText, turns: Number(opt('--turns', 8)), optimize: opt('--for', 'combo') !== 'curve' } : null,
+    keyCards: args.flatMap((a, i) => (a === '--key' && args[i + 1] ? [args[i + 1]] : [])),
     budget: limit === null ? null : { limit, prices, currency, owned: args.includes('--owned') },
     onProgress: (p) => process.stderr.write(`\r${p.stage}${p.iter ? ` (step ${p.iter})` : ''}…          `),
   });
@@ -126,6 +128,10 @@ const main = r.suggested || r.current;
 console.log(`\n${main.sim.games} games per manabase; ± is the 95% margin of error.`);
 console.log('\nOn-curve castability (when held on its turn):');
 for (const s of main.sim.spells.sort((a, b) => a.cmc - b.cmc)) console.log(`  ${pct(s.onCurve)} ±${(s.onCurveMoe * 100).toFixed(1).padStart(4)}  MV${s.cmc} ${s.copies}x ${s.name}${s.isDraw ? ' (draw)' : ''}${s.domain ? ' (domain)' : s.costReduction ? ' (cost reduction not modelled)' : s.free ? ' (usually free, not in the average)' : ''}${s.curveTurn !== s.cmc ? ` (checked turn ${s.curveTurn})` : ''}`);
+if (r.landAdvice) {
+  const a = r.landAdvice;
+  console.log(`\nLands to play: ${a.count}${a.why === 'keep' ? '' : ` instead of ${r.landCount}`}${a.low < a.high ? ` (${a.low} to ${a.high} are about as good)` : ''}`);
+}
 console.log('\nLand count sweep:');
 for (const s of r.sweep) console.log(`  ${s.lands} lands: on curve ${pct(s.castOnCurve)} · 4th land T4 ${pct(s.fourthLandOnTurn4)} · flood ${pct(s.floodRate)} · mana by T7 ${s.manaSpent.toFixed(1)}${s.combo ? ` · combo by T${s.combo.turns.length} ${pct(s.combo.turns.at(-1).win)}, by T${Math.ceil(s.combo.turns.length / 2)} ${pct(s.combo.turns[Math.ceil(s.combo.turns.length / 2) - 1].win)}` : ''}`);
 if (r.playDraw) console.log('\nPlay or draw:');
