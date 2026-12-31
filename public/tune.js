@@ -266,7 +266,7 @@ function drawBench() {
   const gap = missing(tuner, counts);
   drawStrip(tuner.cards.map((d, i) => ({ name: d.name, count: d.land ? counts[i] : 0, card: cards.get(cardKey(d.name)) })));
   $('landsTitle').textContent = `${n} lands`;
-  $('sources').innerHTML = `<p class="sources">${check.rows.map((r) => `<span title="${esc(r.why)}">${pips(r.color)} <b class="${r.have >= r.need ? 'ok' : r.have >= r.need - 2 ? 'meh' : 'bad'}">${r.have}</b> sources, needs ${r.need}</span>`).join('')}<span class="muted">Karsten's formula: ${check.recommended} lands</span></p>
+  $('sources').innerHTML = `<p class="sources">${check.rows.map((r) => `<span title="${esc(r.why)}">${pips(r.color)} <b class="${r.have >= r.need ? 'ok' : r.have >= r.need - 2 ? 'meh' : 'bad'}">${r.have}</b> sources, needs ${r.need}</span>`).join('')}<span class="muted">Karsten's formula: ${check.recommended} lands${check.usual === null ? '' : `, decks like this one play about ${check.usual}`}</span></p>
     ${gap > 0 ? `<p class="meh">${gap} card${gap > 1 ? 's' : ''} short of ${tuner.size}. Until you fill ${gap > 1 ? 'them, those slots are' : 'it, that slot is'} played as a blank two-mana spell.</p>` : gap < 0 ? `<p class="meh">${-gap} card${gap < -1 ? 's' : ''} over ${tuner.size}. Take ${gap < -1 ? 'some' : 'one'} out.</p>` : ''}`;
   drawCost(priceList);
   $('undo').disabled = !undo.length;

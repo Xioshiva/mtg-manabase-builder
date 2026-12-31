@@ -71,9 +71,10 @@ export function sourceCheck(tuner, counts) {
   const cards = withCounts(tuner, counts);
   const have = countSources(cards);
   const { need, why } = sourcesNeeded(tuner.format, landTotal(tuner, counts), cards);
+  const { count: recommended, usual } = recommendLandCount(tuner.format, deckStats(cards));
   return {
     rows: tuner.colors.map((c) => ({ color: c, have: have[c], need: need[c], why: why[c] ?? '' })),
-    recommended: recommendLandCount(tuner.format, deckStats(cards)).count,
+    recommended, usual,
   };
 }
 

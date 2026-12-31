@@ -204,7 +204,7 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
   for (const d of cards) if (d.land) d.maxCount = d.land.isBasic ? Infinity : isOfferable(d.land, format) ? copyLimit(d, format) : Math.min(d.count, copyLimit(d, format));
 
   const currentLands = cards.reduce((a, d) => a + (d.land ? d.count : 0), 0);
-  let landCount = landOverride || (mode === 'build' || currentLands === 0 ? rec.count : currentLands);
+  let landCount = landOverride || (mode === 'build' || currentLands === 0 ? Math.round(rec.anchor) : currentLands);
   let need = sourcesNeeded(format, landCount, cards);
 
   let current = null;
@@ -293,15 +293,15 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
   // Starting point for the search.
   const kept = []; // utility lands the user didn't lock themselves
   if (budgetOpts && (mode === 'build' || currentLands === 0)) setBudget();
-  const formula = rec.exact - rec.mdfcCredit;
+  const { anchor } = rec;
   if ((mode === 'build' || currentLands === 0) && !landOverride) {
-    // The formula's count is a first guess: see whether this deck wants another one.
+    // That count is a first guess: see whether this deck wants another one.
     const guess = cards.map((d) => ({ ...d }));
     fromScratch(guess);
     if (guess.reduce((a, d) => a + (d.land ? d.count : 0), 0) === landCount) {
       onProgress({ stage: 'Picking a land count' });
-      const rows = await landCountSweep({ cards: guess, format }, countsToTry(landCount, formula), { games: Math.min(games, 3000), sim, simOpts: curveOpts, comboOpts });
-      landCount = adviseLandCount(rows, { formula, forCombo })?.count ?? landCount;
+      const rows = await landCountSweep({ cards: guess, format }, countsToTry(landCount, anchor), { games: Math.min(games, 3000), sim, simOpts: curveOpts, comboOpts });
+      landCount = adviseLandCount(rows, { anchor, forCombo })?.count ?? landCount;
       need = sourcesNeeded(format, landCount, cards);
     }
   }
@@ -442,7 +442,7 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
   // What the deck's own lands are worth, owned or not. Lands without a price add nothing.
   const costOf = (counts) => cards.reduce((sum, d, i) => sum + (d.land ? Math.round((priceOf(d, budgetOpts.prices) ?? 0) * 100) * counts[i] : 0), 0) / 100;
   onProgress({ stage: 'Comparing land counts' });
-  const sweep = await landCountSweep({ cards, format }, countsToTry(landCount, formula), { games: Math.min(games, 3000), sim, simOpts: curveOpts, comboOpts, stays: (i) => !!cards[i].locked });
+  const sweep = await landCountSweep({ cards, format }, countsToTry(landCount, anchor), { games: Math.min(games, 3000), sim, simOpts: curveOpts, comboOpts, stays: (i) => !!cards[i].locked });
 
   // On the play against on the draw, whatever `play` says, and whether a land can go in each.
   // The commander formats leave this out.
@@ -452,7 +452,7 @@ export async function runAnalysis({ model, mode = 'analyze', candidateCards = []
   }, sim);
 
   // Built from scratch, the lands already have the count that was picked for them.
-  const advice = adviseLandCount(sweep, { formula, forCombo, cut: playDraw?.cut });
+  const advice = adviseLandCount(sweep, { anchor, forCombo, cut: playDraw?.cut });
   const landAdvice = advice && (mode === 'build' || currentLands === 0) && !landOverride
     ? { ...advice, count: landCount, low: Math.min(advice.low, landCount), high: Math.max(advice.high, landCount), why: 'keep' } : advice;
 

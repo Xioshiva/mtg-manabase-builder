@@ -2,9 +2,12 @@
 // that come in before the search is done.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { withLands, countsToTry, adviseLandCount } from '../public/lib/landcount.js';
 import { recommendLandCount, sourcesNeeded, deckStats } from '../public/lib/recommend.js';
-import { runAnalysis } from '../public/lib/analysis.js';
+import { buildModel, runAnalysis } from '../public/lib/analysis.js';
+import { normalizeCard } from '../public/lib/cards.js';
+import { indexCards, parseDecklist } from '../public/lib/decklist.js';
 import { rememberGames } from '../public/lib/optimize.js';
 import { inlineSimulator } from '../public/lib/pool.js';
 import { simulate, score } from '../public/lib/sim.js';
@@ -42,6 +45,40 @@ test('trading lands for spells keeps the deck size, the mana curve and what has 
   assert.equal(withLands(cards, orig, -1, { stays: (i) => i === 4 }), null); // its only land is locked
 });
 
+test('in Commander the advice aims between the formula and what people play', () => {
+  const commander = getFormat('commander');
+  const casual = { avgCmc: 3.3, cheapDrawOrRamp: 8, mdfc: 0, freeMana: 0 };
+  const rec = recommendLandCount(commander, casual);
+  assert.deepEqual([rec.count, rec.usual, Math.round(rec.anchor)], [40, 36, 38]);
+  // Free mana (Moxen, Lotus Petal) takes the place of lands, up to the four that real decks play.
+  const usual = (freeMana, mdfc = 0) => recommendLandCount(commander, { avgCmc: 2, cheapDrawOrRamp: 12, mdfc, freeMana }).usual;
+  assert.deepEqual([usual(0), usual(4), usual(9), usual(4, 2)], [35, 26, 26, 25]);
+  // Elsewhere the formula is the anchor, one-on-one Duel Commander included.
+  for (const id of ['standard', 'modern', 'duel', 'limited']) {
+    const r = recommendLandCount(getFormat(id), casual);
+    assert.equal(r.usual, null);
+    assert.equal(r.anchor, r.exact);
+  }
+  const mox = normalizeCard({ name: 'Free Mox', type_line: 'Artifact', mana_cost: '{0}', cmc: 0, oracle_text: '{T}: Add {U}.' }, 1);
+  const signet = normalizeCard({ name: 'Two Rock', type_line: 'Artifact', mana_cost: '{2}', cmc: 2, oracle_text: '{T}: Add {U}.' }, 1);
+  assert.equal(deckStats([mox, signet, spell('A', '{U}', 1, 5)]).freeMana, 1);
+});
+
+test('real Commander decks are advised a middle ground', async () => {
+  const real = new URL('./fixtures/real/', import.meta.url);
+  const cardData = indexCards(JSON.parse(readFileSync(new URL('cards.json', real), 'utf8')));
+  const advise = async (file) => {
+    const { model } = buildModel(parseDecklist(readFileSync(new URL(`commander/${file}`, real), 'utf8')), cardData, getFormat('commander'));
+    const r = await runAnalysis({ model, games: 1000, optimize: false });
+    return [r.currentLands, r.landAdvice.count, r.recommendedLands.count];
+  };
+  // [the deck's own, advised, the formula]
+  const [own, advised] = await advise('scions-spellcraft-precon.txt'); // the formula alone led to 40 or 41
+  assert.ok(own === 37 && advised >= 37 && advised <= 39, `${advised} lands for a precon with ${own}`);
+  const [few, some, formula] = await advise('kraum-tymna-900288.txt'); // cEDH, and here to 31
+  assert.ok(few === 25 && some > 26 && some <= 30 && some < formula, `${some} lands for a cEDH deck with ${few}`);
+});
+
 test('the counts to try reach the deck\'s own and the formula\'s', () => {
   assert.deepEqual(countsToTry(24, 24.2), [-2, -1, 0, 1, 2]);
   assert.deepEqual(countsToTry(27, 23), [-5, -4, -3, -2, -1, 0, 1, 2]);
@@ -52,24 +89,24 @@ const row = (lands, delta, x = {}) => ({ lands, delta, castOnCurve: 0.9, goal: 0
 
 test('the advice keeps the deck\'s count when it is about as good, and moves when it is not', () => {
   const flat = [22, 23, 24, 25, 26].map((n, k) => row(n, k - 2));
-  assert.deepEqual(adviseLandCount(flat, { formula: 24.4 }), { count: 24, low: 24, high: 25, best: 24, why: 'keep' });
+  assert.deepEqual(adviseLandCount(flat, { anchor: 24.4 }), { count: 24, low: 24, high: 25, best: 24, why: 'keep' });
   const floods = flat.map((r) => ({ ...r, floodRate: 0.1 + 0.1 * (r.lands - 22) }));
-  const fewer = adviseLandCount(floods, { formula: 24 });
+  const fewer = adviseLandCount(floods, { anchor: 24 });
   assert.equal(fewer.why, 'fewer');
   assert.ok(fewer.count < 24 && fewer.low <= fewer.count && fewer.count <= fewer.high);
   const hungry = flat.map((r) => ({ ...r, earlyMana: 10 + 0.3 * r.delta }));
-  assert.equal(adviseLandCount(hungry, { formula: 24 }).why, 'more');
+  assert.equal(adviseLandCount(hungry, { anchor: 24 }).why, 'more');
 });
 
 test('the advice never contradicts "can you cut a land"', () => {
   const rows = [22, 23, 24, 25, 26].map((n, k) => row(n, k - 2, { floodRate: 0.1 * k }));
   const both = (answer) => ({ play: { answer }, draw: { answer } });
-  assert.deepEqual(adviseLandCount(rows, { formula: 22, cut: both('no') }), { count: 24, low: 24, high: 24, best: 22, why: 'keep' });
+  assert.deepEqual(adviseLandCount(rows, { anchor: 22, cut: both('no') }), { count: 24, low: 24, high: 24, best: 22, why: 'keep' });
   const hungry = rows.map((r) => ({ ...r, floodRate: 0, earlyMana: 10 + 0.3 * r.delta }));
-  const yes = adviseLandCount(hungry, { formula: 25, cut: both('yes') });
+  const yes = adviseLandCount(hungry, { anchor: 25, cut: both('yes') });
   assert.equal(yes.count, 24);
   assert.equal(yes.low, 23);
-  assert.equal(adviseLandCount(hungry, { formula: 25, cut: both('no') }).why, 'more');
+  assert.equal(adviseLandCount(hungry, { anchor: 25, cut: both('no') }).why, 'more');
 });
 
 test('an analysis advises fewer lands for a cheap deck with too many, and shows the deck\'s own numbers first', async () => {

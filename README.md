@@ -125,11 +125,11 @@ The results open with one number of lands. To get it, the builder plays your dec
 - how often your spells are castable on curve, which always rises with more lands, so it can't settle the question alone;
 - the mana you spend by turn 5;
 - how often you flood;
-- the distance to Karsten's formula (scaled up for decks of more than 60 cards, such as Yorion's 80), which keeps the answer sensible where the simulation has little to say.
+- the distance to Karsten's formula (scaled up for decks of more than 60 cards, such as Yorion's 80), which keeps the answer sensible where the simulation has little to say. In Commander it is the distance to a number between the formula and what people play.
 
 Your own count wins when it is about as good as the best one, and the results name the range that plays about as well. The answer also agrees with "Can you cut a land?": it never drops below your count when you can't spare a land on the play or on the draw, and never adds lands to a deck that wouldn't miss one. With a combo as the goal, the count is the one that completes the combo soonest. Build lands from scratch uses the number it picks.
 
-The weights were set on the real decks in `test/fixtures/real`. Decks built around lands or fast mana (Lumra, Amulet Titan, cEDH) still play further from the advice than others.
+The weights were set on the real decks in `test/fixtures/real`. Decks built around lands (Lumra, Amulet Titan) still play further from the advice than others.
 
 ## Combo odds
 
@@ -260,7 +260,7 @@ For multiplayer Commander:
 - **Multiplayer rules**: the first mulligan is free, and lands that enter untapped with two or more opponents do so.
 - **Everyone draws on turn 1**, the first player included, so there is no play or draw setting and `--play` changes nothing.
 - **Keeping hands**: a seven-card hand is kept with three to five lands, and a smaller one with two to four. In both Commander formats a mana rock or mana creature that costs 2 or less counts toward the lowest number, unless it makes its mana only once (Mana Vault, Lotus Petal), costs a land card (Mox Diamond) or needs something else on the board (Mox Amber). Only lands count toward the highest number, and a hand with no land is never kept.
-- **Land count**: the same Karsten formula as Duel Commander. It is meant for casual decks: on the 4 casual decks it suggests 2 or 3 more lands than they play (40 against 43 for the five-color precon). The cEDH decks play 25 to 28 lands and lean on fast mana, so the formula suggests 6 to 9 more than they play. The Lumra deck plays 50 lands because its commander is built around them.
+- **Land count**: the same Karsten formula as Duel Commander, but it asks for more lands than people play. On 75 lists (EDHREC's average decks from casual to cEDH, three precons and tournament decks), casual decks play about 36 where it says 39, and cEDH decks, with their fast mana, about 27 where it says 34. The advice is a middle ground: it aims between the formula and what decks like yours usually play, 33 + average mana value − 2.3 for each free mana source (Moxen, Lotus Petal, up to four) − half of the double-faced lands. On those lists it says about 37 for casual decks and 29 for cEDH. The Lumra deck plays 50 lands because its commander is built around them.
 - **Legality** uses the Commander banned list as of the February 9, 2026 announcement.
 - MTGTop8 links with `f=cEDH` (its code for multiplayer Commander) and Moxfield decks set to Commander pick the format by themselves.
 
