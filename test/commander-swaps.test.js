@@ -56,6 +56,21 @@ test('a Pathway comes back for a slightly better dual, but not when it costs a p
   assert.equal(kept.reduce((x, y) => x + y), better.reduce((x, y) => x + y), 'the same number of cards');
 });
 
+test('a whole set of own duals comes back, with few games played, with and without basics', async () => {
+  for (const basics of [12, 0]) {
+    const duals = (kind, count) => Array.from({ length: 8 }, (_, i) => land(`${kind} Dual ${i}`, kind === 'Own' ? 'This land enters tapped unless you control two or more other lands.\n{T}: Add {U} or {R}.' : '{T}: Add {U} or {R}.', count));
+    const cards = [...duals('Own', 1), ...duals('New', 0), { ...basicLandDef('U'), count: basics }, { ...basicLandDef('R'), count: basics },
+      land('Filler Land', '{T}: Add {U} or {R}.', 28 - 2 * basics), spell('Blue', '{1}{U}', 2, 32), spell('Red', '{1}{R}', 2, 31)];
+    const own = cards.map((d) => d.count);
+    const found = own.map((n, i) => (i < 8 ? 0 : i < 16 ? 1 : n));
+    let games = 0;
+    const sim = { ...inlineSimulator, simulateMany: (m, v, o) => { games += v.length * o.games; return inlineSimulator.simulateMany(m, v, o); } };
+    const kept = await keepOwnDuals({ cards, format: commander }, own, found, { deckColors: ['U', 'R'], games: 1000, sim, simOpts: {} });
+    assert.deepEqual(kept, own, `${basics} basics of each color`);
+    assert.ok(games <= 30000, `${games} games`); // every pair in full would be 204,000
+  }
+});
+
 test('Find swaps offers new duals to a deck that already plays more duals than it considers', async () => {
   const sc = (name, type_line, extra = {}) => ({ name, type_line, mana_cost: '', cmc: 0, oracle_text: '', color_identity: ['U', 'R'], legalities: { commander: 'legal' }, ...extra });
   const dual = (name) => sc(name, 'Land', { oracle_text: '{T}: Add {U} or {R}.' });

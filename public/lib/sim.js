@@ -1831,9 +1831,9 @@ function comboSummary(st, games, turns, batches) {
 // spells that are usually cast for free (Force of Will).
 const headlineWeight = (d) => (d.spell.costReduction && !d.spell.domain || d.spell.free ? 0 : d.count);
 
-// The player's key cards (d.key) together make up half of the goal when manabases are
-// compared, and the average spell the rest. A smaller share (a quarter,
-// a third) left the starred card of a test deck less castable than it was. Without key cards (keyCurve null) it is just the average.
+// The player's key cards (d.key) together make up half of the goal when manabases are compared,
+// and the average spell the other half. A smaller share (a quarter, a third) left the starred card
+// of a test deck less castable than before. Without key cards (keyCurve null) it is the average.
 export const KEY_SHARE = 0.5;
 export const withKeys = (castOnCurve, keyCurve) => (keyCurve === null ? castOnCurve : (1 - KEY_SHARE) * castOnCurve + KEY_SHARE * keyCurve);
 
